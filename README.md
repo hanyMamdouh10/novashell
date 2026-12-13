@@ -1,17 +1,17 @@
-<div align="center">
+
 
 # ⚡ NovaShell
 
 **The AI terminal operator that inspects before it guesses, diffs before it writes, and lets you undo when things go sideways.**
 
-[![Release](https://img.shields.io/github/v/release/hanyMamdouh22/novashell?style=flat-square&color=00C48C)](https://github.com/hanyMamdouh22/novashell/releases)
+[![Release](https://img.shields.io/github/v/release/hanyMamdouh10/novashell?style=flat-square&color=00C48C)](https://github.com/hanyMamdouh10/novashell/releases)
 [![OS](https://img.shields.io/badge/OS-Ubuntu%20%7C%20RHEL%20%7C%20Windows-2f363d?style=flat-square)](#-installation)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 
 [Preview](#-in-action) · [Workflows](#-real-world-workflows) · [How It Works](#-under-the-hood) · [Security](#-security-model-and-honest-limits) · [Install](#-installation) · [Plugins](#-write-a-plugin-in-15-lines)
 
-</div>
+ 
 
 ---
 
@@ -23,17 +23,17 @@ Copying shell commands back and forth from a browser chat into a live machine is
 
 ## 📸 In Action
 
-<div align="center">
+ 
 
 **`nova doctor` — Instant check on API auth, Zero-Trust guard, audit DB, plugins & model failover**
-<img src="docs/doctor.png" alt="NovaShell Doctor Diagnostics" width="840" />
+ 
 
-<br />
+ 
 
 **Live inspection with native bilingual Arabic/English RTL rendering in Linux & Windows terminals**
-<img src="docs/demo.png" alt="NovaShell Live Bilingual Inspection" width="840" />
+ 
 
-</div>
+ 
 
 ---
 
@@ -134,14 +134,14 @@ Every shell command passes through a local deterministic classifier before execu
 ### Ubuntu / Debian (Recommended — `.deb` Package)
 Installs into an isolated `/opt/novashell/.venv`, registers `/usr/local/bin/nova`, bundles built-in plugins, and adds `man nova`:
 ```bash
-wget https://github.com/hanyMamdouh22/novashell/releases/download/v1.4.0/novashell_1.4.0_all.deb
+wget https://github.com/hanyMamdouh10/novashell/releases/download/v1.4.0/novashell_1.4.0_all.deb
 sudo apt install -y ./novashell_1.4.0_all.deb
 nova setup
 ```
 
 ### RHEL / Rocky Linux / Fedora
 ```bash
-git clone https://github.com/hanyMamdouh22/novashell.git
+git clone https://github.com/hanyMamdouh10/novashell.git
 cd novashell
 bash install.sh
 nova setup
@@ -164,9 +164,9 @@ nova doctor
 | :--- | :--- |
 | `nova setup` | Save your Gemini API key securely |
 | `nova doctor` | Check API auth, guard status, plugins, DB, and active model |
-| `nova "<prompt>"` | Run a one-shot task in English or Arabic |
+| `nova " "` | Run a one-shot task in English or Arabic |
 | `nova` | Start an interactive multi-turn terminal session |
-| `nova --plan "<prompt>"` | Strict read-only inspection + numbered execution plan |
+| `nova --plan " "` | Strict read-only inspection + numbered execution plan |
 | `nova history` | View Time-Machine file & command snapshots |
 | `nova undo [id]` | Revert the latest (or specific) snapshot with diff preview |
 | `nova audit [N]` | Show the last `N` executed/blocked commands from SQLite |
@@ -200,35 +200,35 @@ Run `nova plugins` — NovaShell discovers your function and docstring automatic
 
 ## ❓ FAQ & Tips
 
-<details>
-<summary><b>How do I pin a specific Gemini model?</b></summary>
+ 
+ How do I pin a specific Gemini model? 
 
 Set `NOVA_MODEL` in your environment — NovaShell will try it first and fall back to discovered models if it hits rate limits or transient `5xx` errors:
 ```bash
 export NOVA_MODEL="gemini-3.5-flash-lite"
 ```
-</details>
+ 
 
-<details>
-<summary><b>How does <code>nova undo</code> handle root-owned config files?</b></summary>
+ 
+ How does nova undo handle root-owned config files? 
 
-When patching system files (like `/etc/ssh/sshd_config`), NovaShell captures the original file along with its `uid`, `gid`, and `chmod` permissions in SQLite. Running `nova undo <id>` shows the reverse diff and restores both content and ownership/mode cleanly.
-</details>
+When patching system files (like `/etc/ssh/sshd_config`), NovaShell captures the original file along with its `uid`, `gid`, and `chmod` permissions in SQLite. Running `nova undo ` shows the reverse diff and restores both content and ownership/mode cleanly.
+ 
 
-<details>
-<summary><b>Arabic output looks misaligned on Windows?</b></summary>
+ 
+ Arabic output looks misaligned on Windows? 
 
 Use **Windows Terminal** instead of the legacy `cmd.exe` window — legacy CMD lacks proper Unicode BiDi and UTF-8 Arabic shaping.
-</details>
+ 
 
-<details>
-<summary><b>How do I build the <code>.deb</code> package from source?</b></summary>
+ 
+ How do I build the.deb package from source? 
 
 ```bash
 ./build_deb.sh
 sudo apt install --reinstall -y ./novashell_1.4.0_all.deb
 ```
-</details>
+ 
 
 ---
 
@@ -245,7 +245,7 @@ sudo apt install --reinstall -y ./novashell_1.4.0_all.deb
 
 Built by **Hany Mamdouh** — *Cybersecurity Engineer, Systems Administrator & AI Security Researcher*
 
-[![GitHub](https://img.shields.io/badge/GitHub-hanyMamdouh22-181717?style=flat-square&logo=github)](https://github.com/hanyMamdouh22)
+[![GitHub](https://img.shields.io/badge/GitHub-hanyMamdouh10-181717?style=flat-square&logo=github)](https://github.com/hanyMamdouh10)
 [![LinkedIn](https://img.shields.io/badge/LinkedIn-Hany%20Mamdouh-0A66C2?style=flat-square&logo=linkedin)](https://www.linkedin.com/in/hany-mamdouh-3251872b7)
 
 Released under the [MIT License](LICENSE).
