@@ -4,7 +4,6 @@
 
 **The AI terminal operator that inspects before it guesses, diffs before it writes, and lets you undo when things go sideways.**
 
-[![Release](https://img.shields.io/github/v/release/hanyMamdouh10/novashell?style=flat-square&color=00C48C)](https://github.com/hanyMamdouh10/novashell/releases)
 [![OS](https://img.shields.io/badge/OS-Ubuntu%20%7C%20RHEL%20%7C%20Windows-2f363d?style=flat-square)](#-installation)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
@@ -131,10 +130,13 @@ Every shell command passes through a local deterministic classifier before execu
 
 ## 📦 Installation
 
-### Ubuntu / Debian (Recommended — `.deb` Package)
-Installs into an isolated `/opt/novashell/.venv`, registers `/usr/local/bin/nova`, bundles built-in plugins, and adds `man nova`:
+### Ubuntu / Debian
+
+Build and install the `.deb` package from source:
 ```bash
-wget https://github.com/hanyMamdouh10/novashell/releases/download/v1.4.0/novashell_1.4.0_all.deb
+git clone https://github.com/hanyMamdouh10/novashell.git
+cd novashell
+./build_deb.sh
 sudo apt install -y ./novashell_1.4.0_all.deb
 nova setup
 ```
@@ -226,7 +228,7 @@ Use **Windows Terminal** instead of the legacy `cmd.exe` window — legacy CMD l
 
 ```bash
 ./build_deb.sh
-sudo apt install --reinstall -y ./novashell_1.4.0_all.deb
+sudo apt install -y ./novashell_1.4.0_all.deb
 ```
  
 
