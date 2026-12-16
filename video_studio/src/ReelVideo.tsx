@@ -1,0 +1,444 @@
+import React from "react";
+import {
+  AbsoluteFill,
+  Audio,
+  OffthreadVideo,
+  staticFile,
+  useCurrentFrame,
+  useVideoConfig,
+  interpolate,
+  Easing,
+} from "remotion";
+import { ARABIC_FONT, LATIN_FONT, DynamicPalette, DEFAULT_PALETTE, anim } from "./motionKit";
+import { GeneratedScene } from "./GeneratedScenes";
+
+export interface WordItem {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface SceneItem {
+  id?: string;
+  layout?: "full" | "pip" | "split" | "full_graphic";
+  zoom?: "in" | "out" | "none";
+  start: number;
+  end: number;
+  title?: string;
+  visual_concept?: string;
+  elements?: string[];
+  [key: string]: any;
+}
+
+export interface ReelProps {
+  videoFile: string;
+  bgmFile?: string;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  faceAnchor?: { x: number; y: number };
+  palette?: DynamicPalette;
+  keywords?: string[];
+  durationInFrames: number;
+  showCaptions?: boolean;
+  words: WordItem[];
+  scenes: SceneItem[];
+}
+
+type LayoutMode = "full" | "pip" | "split" | "full_graphic";
+
+const LAYOUT_BOX: Record<
+  LayoutMode,
+  {
+    top: number;
+    right: number;
+    width: number;
+    height: number;
+    radius: number;
+    border: number;
+    bgOpacity: number;
+    videoOpacity: number;
+    targetFaceY: number;
+    extraScale: number;
+  }
+> = {
+  full: {
+    top: 0,
+    right: 0,
+    width: 1080,
+    height: 1920,
+    radius: 0,
+    border: 0,
+    bgOpacity: 0,
+    videoOpacity: 1,
+    targetFaceY: 42,
+    extraScale: 1.0,
+  },
+  pip: {
+    top: 86,
+    right: 64,
+    width: 340,
+    height: 340,
+    radius: 170,
+    border: 8,
+    bgOpacity: 1,
+    videoOpacity: 1,
+    targetFaceY: 44,
+    extraScale: 1.12,
+  },
+  split: {
+    top: 1005,
+    right: 54,
+    width: 972,
+    height: 625,
+    radius: 34,
+    border: 6,
+    bgOpacity: 1,
+    videoOpacity: 1,
+    targetFaceY: 40,
+    extraScale: 1.0,
+  },
+  full_graphic: {
+    top: 120,
+    right: 120,
+    width: 240,
+    height: 240,
+    radius: 120,
+    border: 6,
+    bgOpacity: 1,
+    videoOpacity: 0,
+    targetFaceY: 42,
+    extraScale: 1.2,
+  },
+};
+
+const isLatinToken = (token: string) => /^[A-Za-z0-9\+\#\.\-_\/:%]+$/.test(token);
+
+const computeObjectPosition = (
+  boxW: number,
+  boxH: number,
+  srcW: number,
+  srcH: number,
+  faceX: number,
+  faceY: number,
+  targetFaceY: number
+): string => {
+  const srcAspect = Math.max(0.2, srcW / Math.max(1, srcH));
+  const boxAspect = Math.max(0.2, boxW / Math.max(1, boxH));
+
+  let posX = 50;
+  let posY = 50;
+
+  if (boxAspect > srcAspect + 0.02) {
+    // Container is wider than source video -> vertical overflow exists
+    const scaledH = boxW / srcAspect;
+    const overflowY = Math.max(1, scaledH - boxH);
+    const rawY = (((faceY / 100) * scaledH - (targetFaceY / 100) * boxH) / overflowY) * 100;
+    posY = Math.max(0, Math.min(100, rawY));
+  } else if (srcAspect > boxAspect + 0.02) {
+    // Source video is wider than container (e.g. 16:9 in 9:16) -> horizontal overflow exists
+    const scaledW = boxH * srcAspect;
+    const overflowX = Math.max(1, scaledW - boxW);
+    const rawX = (((faceX / 100) * scaledW - 0.5 * boxW) / overflowX) * 100;
+    posX = Math.max(0, Math.min(100, rawX));
+  }
+
+  return `${posX.toFixed(1)}% ${posY.toFixed(1)}%`;
+};
+
+const buildCaptionChunks = (words: WordItem[]): WordItem[][] => {
+  const chunks: WordItem[][] = [];
+  let buf: WordItem[] = [];
+  let chars = 0;
+  for (const w of words) {
+    const len = w.word.length;
+    if (buf.length > 0 && (buf.length >= 4 || chars + len > 25)) {
+      chunks.push(buf);
+      buf = [];
+      chars = 0;
+    }
+    buf.push(w);
+    chars += len + 1;
+  }
+  if (buf.length > 0) chunks.push(buf);
+  return chunks;
+};
+
+const getLayout = (s?: SceneItem): LayoutMode => {
+  const l = s?.layout;
+  if (l === "pip" || l === "split" || l === "full_graphic" || l === "full") return l;
+  return "full";
+};
+
+export const ReelVideo: React.FC<ReelProps> = ({
+  videoFile,
+  bgmFile,
+  sourceWidth = 1080,
+  sourceHeight = 1920,
+  faceAnchor = { x: 50, y: 44 },
+  palette: customPalette,
+  keywords = [],
+  showCaptions = false,
+  words,
+  scenes,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps, durationInFrames } = useVideoConfig();
+  const currentSec = frame / fps;
+  const palette: DynamicPalette = { ...DEFAULT_PALETTE, ...(customPalette || {}) };
+
+  const normalizedScenes: SceneItem[] =
+    scenes && scenes.length > 0
+      ? scenes
+      : [{ id: "s0", layout: "full", zoom: "in", start: 0, end: durationInFrames / fps }];
+
+  let sceneIdx = normalizedScenes.findIndex(
+    (s) => currentSec >= s.start && currentSec < s.end
+  );
+  if (sceneIdx === -1) sceneIdx = normalizedScenes.length - 1;
+
+  const currScene = normalizedScenes[sceneIdx];
+  const prevScene = sceneIdx > 0 ? normalizedScenes[sceneIdx - 1] : null;
+  const currLayout = getLayout(currScene);
+  const prevLayout = prevScene ? getLayout(prevScene) : currLayout;
+
+  const sceneStartFrame = Math.round(currScene.start * fps);
+  const sceneEndFrame = Math.max(sceneStartFrame + 12, Math.round(currScene.end * fps));
+  const sceneFrames = sceneEndFrame - sceneStartFrame;
+  const localFrame = Math.max(0, frame - sceneStartFrame);
+
+  const layoutChanged = prevLayout !== currLayout;
+  const transFrames = Math.max(12, Math.min(26, Math.floor(sceneFrames * 0.22)));
+  const morphT = layoutChanged ? anim(localFrame, 0, transFrames, "inOut") : 1;
+
+  const fromBox = LAYOUT_BOX[prevLayout];
+  const toBox = LAYOUT_BOX[currLayout];
+
+  const fadeOnlyVideo = prevLayout === "full_graphic" || currLayout === "full_graphic";
+  const staticBox = prevLayout === "full_graphic" ? toBox : fromBox;
+  const vTop = fadeOnlyVideo ? staticBox.top : interpolate(morphT, [0, 1], [fromBox.top, toBox.top]);
+  const vRight = fadeOnlyVideo ? staticBox.right : interpolate(morphT, [0, 1], [fromBox.right, toBox.right]);
+  const vWidth = fadeOnlyVideo ? staticBox.width : interpolate(morphT, [0, 1], [fromBox.width, toBox.width]);
+  const vHeight = fadeOnlyVideo ? staticBox.height : interpolate(morphT, [0, 1], [fromBox.height, toBox.height]);
+  const vRadius = fadeOnlyVideo ? staticBox.radius : interpolate(morphT, [0, 1], [fromBox.radius, toBox.radius]);
+  const vBorder = fadeOnlyVideo ? staticBox.border : interpolate(morphT, [0, 1], [fromBox.border, toBox.border]);
+  const bgOpacity = interpolate(morphT, [0, 1], [fromBox.bgOpacity, toBox.bgOpacity]);
+  const vOpacity = interpolate(morphT, [0, 1], [fromBox.videoOpacity, toBox.videoOpacity]);
+  const targetFaceY = interpolate(morphT, [0, 1], [fromBox.targetFaceY, toBox.targetFaceY]);
+  const baseExtraScale = interpolate(morphT, [0, 1], [fromBox.extraScale, toBox.extraScale]);
+
+  let zoomScale = 1;
+  if (currLayout === "full") {
+    const zProg = anim(localFrame, 0, sceneFrames, "inOut");
+    if (currScene.zoom === "in") zoomScale = interpolate(zProg, [0, 1], [1.0, 1.08]);
+    else if (currScene.zoom === "out") zoomScale = interpolate(zProg, [0, 1], [1.08, 1.0]);
+  }
+  const finalVideoScale = baseExtraScale * zoomScale;
+
+  const objPos = computeObjectPosition(
+    vWidth,
+    vHeight,
+    sourceWidth,
+    sourceHeight,
+    faceAnchor?.x ?? 50,
+    faceAnchor?.y ?? 46,
+    targetFaceY
+  );
+
+  const isVisualScene = currLayout !== "full";
+  const stageInStart = layoutChanged ? Math.round(transFrames * 0.2) : 0;
+  const stageIn = anim(localFrame, stageInStart, stageInStart + 8, "out");
+  const hasNext = sceneIdx < normalizedScenes.length - 1;
+  const stageOut = hasNext
+    ? 1 - anim(localFrame, Math.max(stageInStart + 14, sceneFrames - 6), sceneFrames, "inOut")
+    : 1;
+  const stageOpacity = isVisualScene ? Math.max(0, Math.min(1, stageIn * stageOut)) : 0;
+
+  // Generous balanced graphic stage bounds for each layout
+  const stageTop =
+    currLayout === "split" ? 72 : currLayout === "full_graphic" ? 130 : 455;
+  const stageBottom =
+    currLayout === "split" ? 950 : currLayout === "full_graphic" ? 360 : 370;
+
+  // Ambient moving background shapes
+  const driftX = Math.sin(frame / 42) * 26;
+  const driftY = Math.cos(frame / 50) * 20;
+
+  // Smart Captions
+  const chunks = buildCaptionChunks(words);
+  let currentChunk: WordItem[] = [];
+  if (chunks.length > 0) {
+    const exact = chunks.find(
+      (c) => currentSec >= c[0].start - 0.05 && currentSec <= c[c.length - 1].end + 0.18
+    );
+    if (exact) {
+      currentChunk = exact;
+    } else {
+      const prev = [...chunks].reverse().find((c) => currentSec >= c[0].start);
+      if (prev && currentSec - prev[prev.length - 1].end < 0.7) {
+        currentChunk = prev;
+      }
+    }
+  }
+  const keywordSet = new Set(keywords.map((k) => k.toLowerCase()));
+  const captionOverBg = currLayout !== "full" && bgOpacity > 0.55;
+  const captionBottom = currLayout === "split" ? 115 : 195;
+
+  return (
+    <AbsoluteFill style={{ backgroundColor: palette.bgFlat, fontFamily: ARABIC_FONT }}>
+      {bgmFile ? <Audio src={staticFile(bgmFile)} volume={0.07} loop /> : null}
+
+      {/* Bespoke Studio Background with Ambient Geometric Orbs & Grid */}
+      <AbsoluteFill style={{ opacity: bgOpacity, background: palette.bg }}>
+        <div
+          style={{
+            position: "absolute",
+            top: 160 + driftY,
+            left: -130 + driftX,
+            width: 480,
+            height: 480,
+            borderRadius: "50%",
+            background: palette.accentSoft,
+            filter: "blur(72px)",
+            opacity: palette.isDark ? 0.65 : 0.75,
+          }}
+        />
+        <div
+          style={{
+            position: "absolute",
+            bottom: 240 - driftY,
+            right: -120 - driftX,
+            width: 420,
+            height: 420,
+            borderRadius: "50%",
+            background: palette.accent2,
+            filter: "blur(95px)",
+            opacity: palette.isDark ? 0.2 : 0.14,
+          }}
+        />
+        <AbsoluteFill
+          style={{
+            backgroundImage: palette.isDark
+              ? "linear-gradient(rgba(148,163,184,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.06) 1px, transparent 1px)"
+              : "radial-gradient(rgba(15,23,42,0.08) 1.5px, transparent 1.5px)",
+            backgroundSize: palette.isDark ? "56px 56px" : "38px 38px",
+          }}
+        />
+      </AbsoluteFill>
+
+      {/* Main Presenter Video with Face-Centered Framing */}
+      <div
+        style={{
+          position: "absolute",
+          top: vTop,
+          right: vRight,
+          width: vWidth,
+          height: vHeight,
+          borderRadius: vRadius,
+          overflow: "hidden",
+          opacity: vOpacity,
+          border:
+            vBorder > 0.5
+              ? `${vBorder}px solid ${palette.isDark ? "rgba(255,255,255,0.22)" : "#ffffff"}`
+              : "none",
+          boxShadow:
+            bgOpacity > 0.05
+              ? `0 24px 60px rgba(0, 0, 0, ${palette.isDark ? 0.5 : 0.16 * bgOpacity})`
+              : "none",
+          zIndex: 20,
+        }}
+      >
+        <OffthreadVideo
+          src={staticFile(videoFile)}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            objectPosition: objPos,
+            transform: `scale(${finalVideoScale})`,
+            transformOrigin: `50% ${targetFaceY}%`,
+          }}
+        />
+      </div>
+
+      {/* Bespoke AI-Generated Motion Graphics Stage */}
+      {isVisualScene && stageOpacity > 0.01 && (
+        <div
+          style={{
+            position: "absolute",
+            top: stageTop,
+            bottom: stageBottom,
+            left: 56,
+            right: 56,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: stageOpacity,
+            zIndex: 15,
+          }}
+        >
+          <GeneratedScene
+            scene={currScene}
+            localFrame={Math.max(0, localFrame - stageInStart)}
+            sceneFrames={sceneFrames}
+            fps={fps}
+            palette={palette}
+          />
+        </div>
+      )}
+
+      {/* Adaptive Bilingual Captions */}
+      {showCaptions && currentChunk.length > 0 && (
+        <div
+          dir="rtl"
+          style={{
+            position: "absolute",
+            bottom: captionBottom,
+            left: 64,
+            right: 64,
+            display: "flex",
+            flexWrap: "wrap",
+            justifyContent: "center",
+            alignItems: "baseline",
+            columnGap: 14,
+            rowGap: 8,
+            zIndex: 30,
+          }}
+        >
+          {currentChunk.map((w, i) => {
+            const isNow = currentSec >= w.start && currentSec <= w.end;
+            const isKw = keywordSet.has(w.word.toLowerCase());
+            const latin = isLatinToken(w.word);
+
+            const baseColor = captionOverBg ? palette.text : "#ffffff";
+            const activeColor = captionOverBg
+              ? palette.accent
+              : palette.isDark
+                ? palette.accent
+                : "#f4c259";
+
+            return (
+              <span
+                key={`${w.start}-${i}`}
+                dir={latin ? "ltr" : "rtl"}
+                style={{
+                  unicodeBidi: "isolate",
+                  fontFamily: latin ? LATIN_FONT : ARABIC_FONT,
+                  fontSize: latin ? 44 : 50,
+                  fontWeight: latin ? 800 : 900,
+                  lineHeight: 1.4,
+                  WebkitTextStroke: captionOverBg ? "0px transparent" : "3px #090d16",
+                  paintOrder: "stroke fill",
+                  textShadow: captionOverBg ? "none" : "0 6px 20px rgba(0, 0, 0, 0.45)",
+                  color: isNow || isKw ? activeColor : baseColor,
+                  transform: isNow ? "scale(1.07)" : "scale(1)",
+                }}
+              >
+                {w.word}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </AbsoluteFill>
+  );
+};

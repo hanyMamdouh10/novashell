@@ -1,0 +1,218 @@
+{
+  "videoFile": "input.mp4",
+  "bgmFile": "",
+  "sourceWidth": 1080,
+  "sourceHeight": 1920,
+  "faceAnchor": {
+    "x": 46.0,
+    "y": 43.0
+  },
+  "palette": {
+    "bg": "linear-gradient(135deg, #0d1117 0%, #161b22 100%)",
+    "bgFlat": "#0d1117",
+    "cardBg": "rgba(22, 27, 34, 0.95)",
+    "cardBorder": "#30363d",
+    "subBg": "#21262d",
+    "text": "#f0f6fc",
+    "muted": "#8b949e",
+    "accent": "#58a6ff",
+    "accent2": "#3fb950",
+    "accentSoft": "rgba(88, 166, 255, 0.15)",
+    "isDark": true
+  },
+  "keywords": [
+    "النت",
+    "سريع",
+    "Quality",
+    "بطيء",
+    "المنصات"
+  ],
+  "showCaptions": true,
+  "durationInFrames": 423,
+  "words": [
+    {
+      "word": "لو",
+      "start": 0.72,
+      "end": 1.3
+    },
+    {
+      "word": "النت",
+      "start": 1.3,
+      "end": 1.5
+    },
+    {
+      "word": "سريع",
+      "start": 1.5,
+      "end": 2.18
+    },
+    {
+      "word": "بيعرض",
+      "start": 2.18,
+      "end": 2.58
+    },
+    {
+      "word": "الفيديو",
+      "start": 2.58,
+      "end": 3.3
+    },
+    {
+      "word": "بأعلى",
+      "start": 3.3,
+      "end": 3.6
+    },
+    {
+      "word": "Quality",
+      "start": 3.6,
+      "end": 4.32
+    },
+    {
+      "word": "ولو",
+      "start": 4.32,
+      "end": 4.76
+    },
+    {
+      "word": "النت",
+      "start": 4.76,
+      "end": 5.04
+    },
+    {
+      "word": "بطيء",
+      "start": 5.04,
+      "end": 5.8
+    },
+    {
+      "word": "بيقلل",
+      "start": 5.8,
+      "end": 6.22
+    },
+    {
+      "word": "Quality",
+      "start": 6.22,
+      "end": 6.72
+    },
+    {
+      "word": "المنصات",
+      "start": 7.7,
+      "end": 8.56
+    },
+    {
+      "word": "دي",
+      "start": 8.56,
+      "end": 8.86
+    },
+    {
+      "word": "بتراهن",
+      "start": 8.86,
+      "end": 9.4
+    },
+    {
+      "word": "إنك",
+      "start": 9.4,
+      "end": 9.66
+    },
+    {
+      "word": "تقدر",
+      "start": 9.66,
+      "end": 9.94
+    },
+    {
+      "word": "تستحمل",
+      "start": 9.94,
+      "end": 10.56
+    },
+    {
+      "word": "Quality",
+      "start": 10.56,
+      "end": 10.94
+    },
+    {
+      "word": "أقل",
+      "start": 10.94,
+      "end": 11.44
+    },
+    {
+      "word": "لمدة",
+      "start": 11.44,
+      "end": 11.8
+    },
+    {
+      "word": "كم",
+      "start": 11.8,
+      "end": 12.02
+    },
+    {
+      "word": "ثانية",
+      "start": 12.02,
+      "end": 12.58
+    },
+    {
+      "word": "على",
+      "start": 12.58,
+      "end": 12.96
+    },
+    {
+      "word": "ما",
+      "start": 12.96,
+      "end": 13.22
+    },
+    {
+      "word": "يقفل",
+      "start": 13.22,
+      "end": 13.72
+    }
+  ],
+  "scenes": [
+    {
+      "id": "s1",
+      "layout": "pip",
+      "zoom": "in",
+      "start": 0.0,
+      "end": 4.0,
+      "title": "سرعة الإنترنت والجودة",
+      "visual_concept": "مخطط بياني تدفق شبكي مع أيقونة اتصال سريعة وشريط تحميل يرتفع تدريجياً ليصل إلى أقصى دقة 4K",
+      "elements": [
+        "نت سريع",
+        "أعلى Quality"
+      ]
+    },
+    {
+      "id": "s2",
+      "layout": "split",
+      "zoom": "none",
+      "start": 4.0,
+      "end": 7.5,
+      "title": "انخفاض الجودة",
+      "visual_concept": "شريط تحميل يهبط فجأة مع تحول مؤشر الجودة من اللون الأخضر للأصفر وانخفاض الدقة إلى 360p",
+      "elements": [
+        "نت بطيء",
+        "يقلل Quality"
+      ]
+    },
+    {
+      "id": "s3",
+      "layout": "full_graphic",
+      "zoom": "in",
+      "start": 7.5,
+      "end": 11.0,
+      "title": "رهان المنصات",
+      "visual_concept": "واجهة تطبيق فيديو مع عداد زمني تنازلي وخط بياني يوضح سلوك المستخدم في تحمل الجودة المنخفضة",
+      "elements": [
+        "المنصات بتراهن",
+        "Quality أقل"
+      ]
+    },
+    {
+      "id": "s4",
+      "layout": "full",
+      "zoom": "out",
+      "start": 11.0,
+      "end": 14.09,
+      "title": "الخلاصة",
+      "visual_concept": "عداد زمني سريع ينهي العد التنازلي مع أيقونة قفل تكتمل باللون الأخضر الواضح",
+      "elements": [
+        "لمدة كم ثانية",
+        "على ما يقفل"
+      ]
+    }
+  ]
+}
