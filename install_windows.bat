@@ -1,54 +1,65 @@
 @echo off
 setlocal enabledelayedexpansion
 
-echo ==========================================
-echo   Installing NovaShell for Windows...
-echo ==========================================
+echo ===================================================
+echo   NovaShell Windows Enterprise Installer
+echo ===================================================
 
-where python >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] Python 3.10+ is not installed or not in PATH.
-    echo Download it from https://www.python.org/downloads/ and check "Add Python to PATH".
-    pause
-    exit /b 1
+:: 1. Install core dependencies via winget if missing
+where python >nul 2>nul || (
+    echo [1/6] Installing Python 3.12...
+    winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+)
+where node >nul 2>nul || (
+    echo [1/6] Installing Node.js LTS...
+    winget install -e --id OpenJS.NodeJS.LTS --accept-package-agreements --accept-source-agreements
+)
+where ffmpeg >nul 2>nul || (
+    echo [1/6] Installing FFmpeg...
+    winget install -e --id Gyan.FFmpeg --accept-package-agreements --accept-source-agreements
 )
 
-set "SRC_DIR=%~dp0"
-set "INSTALL_DIR=%LOCALAPPDATA%\NovaShell"
-set "BIN_DIR=%INSTALL_DIR%\bin"
+:: Refresh PATH for current session
+set "PATH=%PATH%;%LocalAppData%\Programs\Python\Python312;%LocalAppData%\Programs\Python\Python312\Scripts;%ProgramFiles%\nodejs;%LocalAppData%\Microsoft\WinGet\Links"
 
-if exist "%INSTALL_DIR%\novashell" rmdir /s /q "%INSTALL_DIR%\novashell"
-if not exist "%BIN_DIR%" mkdir "%BIN_DIR%"
+:: 2. Create target runtime directory
+set "NOVA_HOME=%USERPROFILE%\.novashell"
+if not exist "%NOVA_HOME%" mkdir "%NOVA_HOME%"
 
-xcopy "%SRC_DIR%novashell" "%INSTALL_DIR%\novashell\" /E /I /Y /Q >nul
+:: 3. Copy plugins and video_studio into ~/.novashell
+echo [2/6] Copying plugins and video_studio to %NOVA_HOME%...
+if exist "plugins" xcopy /E /I /Y "plugins" "%NOVA_HOME%\plugins" >nul
+if exist "video_studio" xcopy /E /I /Y "video_studio" "%NOVA_HOME%\video_studio" >nul
 
-if exist "%SRC_DIR%default_plugins" (
-    xcopy "%SRC_DIR%default_plugins" "%INSTALL_DIR%\default_plugins\" /E /I /Y /Q >nul
+:: 4. Create Python virtual environment and install packages
+echo [3/6] Setting up Python virtual environment...
+python -m venv "%NOVA_HOME%\venv"
+call "%NOVA_HOME%\venv\Scripts\activate.bat"
+python -m pip install --upgrade pip
+if exist "requirements.txt" pip install -r requirements.txt
+pip install -e .
+pip install google-api-python-client google-auth-oauthlib faster-whisper
+
+:: 5. Install Node.js dependencies for Remotion video_studio
+if exist "%NOVA_HOME%\video_studio\package.json" (
+    echo [4/6] Installing Remotion dependencies in video_studio...
+    pushd "%NOVA_HOME%\video_studio"
+    call npm install
+    popd
 )
 
-echo Creating isolated Python environment...
-if not exist "%INSTALL_DIR%\.venv" (
-    python -m venv "%INSTALL_DIR%\.venv"
-)
-
-echo Installing dependencies (google-genai, rich)...
-"%INSTALL_DIR%\.venv\Scripts\python.exe" -m pip install --upgrade pip -q
-"%INSTALL_DIR%\.venv\Scripts\pip.exe" install google-genai rich -q
-
-echo Creating nova.cmd launcher...
+:: 6. Create global nova.cmd wrapper so 'nova' works from any terminal
+echo [5/6] Registering global 'nova' command...
+set "BIN_DIR=%USERPROFILE%\AppData\Local\Microsoft\WindowsApps"
 (
-echo @echo off
-echo setlocal
-echo set "PYTHONPATH=%%LOCALAPPDATA%%\NovaShell;%%PYTHONPATH%%"
-echo "%%LOCALAPPDATA%%\NovaShell\.venv\Scripts\python.exe" -m novashell.cli %%*
+    echo @echo off
+    echo "%NOVA_HOME%\venv\Scripts\python.exe" -m novashell.cli %%*
 ) > "%BIN_DIR%\nova.cmd"
 
-echo Adding NovaShell to User PATH...
-powershell -NoProfile -Command "$p = [Environment]::GetEnvironmentVariable('Path', 'User'); if ($p -notlike '*%BIN_DIR%*') { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';%BIN_DIR%'), 'User') }"
-
-echo.
-echo ==========================================
-echo   Done! Close and reopen PowerShell/CMD,
-echo   then run: nova setup
-echo ==========================================
+echo ===================================================
+echo [6/6] Installation Complete!
+echo IMPORTANT: Copy your .env, credentials.json, and token.json
+echo            manually into: %NOVA_HOME%
+echo Then open a NEW PowerShell window and run: nova
+echo ===================================================
 pause
