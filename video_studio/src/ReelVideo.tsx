@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   AbsoluteFill,
   Audio,
@@ -33,6 +33,8 @@ export interface SceneItem {
 export interface ReelProps {
   videoFile: string;
   bgmFile?: string;
+  sfxFile?: string;
+  fps?: number;
   sourceWidth?: number;
   sourceHeight?: number;
   faceAnchor?: { x: number; y: number };
@@ -172,6 +174,7 @@ const getLayout = (s?: SceneItem): LayoutMode => {
 export const ReelVideo: React.FC<ReelProps> = ({
   videoFile,
   bgmFile,
+  sfxFile,
   sourceWidth = 1080,
   sourceHeight = 1920,
   faceAnchor = { x: 50, y: 44 },
@@ -210,8 +213,11 @@ export const ReelVideo: React.FC<ReelProps> = ({
   const transFrames = Math.max(12, Math.min(26, Math.floor(sceneFrames * 0.22)));
   const morphT = layoutChanged ? anim(localFrame, 0, transFrames, "inOut") : 1;
 
-  const fromBox = LAYOUT_BOX[prevLayout];
-  const toBox = LAYOUT_BOX[currLayout];
+  const splitBox = showCaptions
+    ? LAYOUT_BOX.split
+    : { ...LAYOUT_BOX.split, top: 985, height: 845, radius: 34 };
+  const fromBox = prevLayout === "split" ? splitBox : LAYOUT_BOX[prevLayout];
+  const toBox = currLayout === "split" ? splitBox : LAYOUT_BOX[currLayout];
 
   const fadeOnlyVideo = prevLayout === "full_graphic" || currLayout === "full_graphic";
   const staticBox = prevLayout === "full_graphic" ? toBox : fromBox;
@@ -264,7 +270,7 @@ export const ReelVideo: React.FC<ReelProps> = ({
   const driftY = Math.cos(frame / 50) * 20;
 
   // Smart Captions
-  const chunks = buildCaptionChunks(words);
+  const chunks = useMemo(() => (showCaptions ? buildCaptionChunks(words) : []), [showCaptions, words]);
   let currentChunk: WordItem[] = [];
   if (chunks.length > 0) {
     const exact = chunks.find(
@@ -285,7 +291,22 @@ export const ReelVideo: React.FC<ReelProps> = ({
 
   return (
     <AbsoluteFill style={{ backgroundColor: palette.bgFlat, fontFamily: ARABIC_FONT }}>
+      <style>{`
+        @font-face {
+          font-family: 'Noto Sans Arabic';
+          src: url('${staticFile("fonts/NotoSansArabic-Regular.ttf")}') format('truetype');
+          font-weight: 400 700;
+          font-style: normal;
+        }
+        @font-face {
+          font-family: 'Noto Sans Arabic';
+          src: url('${staticFile("fonts/NotoSansArabic-Bold.ttf")}') format('truetype');
+          font-weight: 800 900;
+          font-style: normal;
+        }
+      `}</style>
       {bgmFile ? <Audio src={staticFile(bgmFile)} volume={0.07} loop /> : null}
+      {sfxFile ? <Audio src={staticFile(sfxFile)} volume={0.75} /> : null}
 
       {/* Bespoke Studio Background with Ambient Geometric Orbs & Grid */}
       <AbsoluteFill style={{ opacity: bgOpacity, background: palette.bg }}>

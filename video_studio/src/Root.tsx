@@ -15,9 +15,11 @@ export const RemotionRoot: React.FC = () => {
       defaultProps={{
         videoFile: "input.mp4",
         bgmFile: "",
+        sfxFile: "",
+        fps: 30,
         sourceWidth: 1080,
         sourceHeight: 1920,
-        faceAnchor: { x: 50, y: 46 },
+        faceAnchor: { x: 50, y: 42 },
         palette: DEFAULT_PALETTE,
         keywords: [],
         showCaptions: false,
@@ -27,9 +29,10 @@ export const RemotionRoot: React.FC = () => {
       }}
       calculateMetadata={({ props }) => {
         const p = props as unknown as ReelProps;
+        const resolvedFps = Math.max(24, Math.min(60, Number(p.fps) || 30));
         return {
           durationInFrames: Math.max(30, Number(p.durationInFrames) || 300),
-          fps: 30,
+          fps: resolvedFps,
           width: 1080,
           height: 1920,
         };
