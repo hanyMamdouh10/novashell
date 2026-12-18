@@ -3,12 +3,13 @@ import {
   AbsoluteFill,
   Audio,
   OffthreadVideo,
+  Sequence,
   staticFile,
   useCurrentFrame,
   useVideoConfig,
   interpolate,
 } from "remotion";
-import { ARABIC_FONT, LATIN_FONT, DynamicPalette, DEFAULT_PALETTE, anim } from "./motionKit";
+import { ARABIC_FONT, LATIN_FONT, DynamicPalette, DEFAULT_PALETTE, anim, range, TechIcon } from "./motionKit";
 import { GeneratedScene } from "./GeneratedScenes";
 
 export interface WordItem {
@@ -30,12 +31,22 @@ export interface SceneItem {
   [key: string]: any;
 }
 
+export interface OutroConfig {
+  enabled?: boolean;
+  durationSec?: number;
+  headline?: string;
+  subtext?: string;
+  cta?: string;
+}
+
 export interface ReelProps {
   videoFile: string;
   bgmFile?: string;
   sfxFile?: string;
   fps?: number;
   brandHandle?: string;
+  videoDurationFrames?: number;
+  outro?: OutroConfig;
   sourceWidth?: number;
   sourceHeight?: number;
   faceAnchor?: { x: number; y: number };
@@ -158,6 +169,8 @@ export const ReelVideo: React.FC<ReelProps> = ({
   bgmFile,
   sfxFile,
   brandHandle = "",
+  videoDurationFrames,
+  outro,
   sourceWidth = 1080,
   sourceHeight = 1920,
   faceAnchor = { x: 50, y: 42 },
@@ -171,6 +184,17 @@ export const ReelVideo: React.FC<ReelProps> = ({
   const { fps, durationInFrames } = useVideoConfig();
   const currentSec = frame / fps;
   const palette: DynamicPalette = { ...DEFAULT_PALETTE, ...(customPalette || {}) };
+
+  const outroEnabled = Boolean(outro?.enabled && (outro?.headline || brandHandle));
+  const outroFrames = outroEnabled ? Math.max(24, Math.round((outro?.durationSec ?? 1.6) * fps)) : 0;
+  const mainVideoFrames = Math.max(
+    30,
+    videoDurationFrames || (outroEnabled ? Math.max(30, durationInFrames - outroFrames) : durationInFrames)
+  );
+  const outroFadeStart = Math.max(0, mainVideoFrames - 8);
+  const inOutro = outroEnabled && frame >= outroFadeStart;
+  const outroLocal = Math.max(0, frame - outroFadeStart);
+  const outroAlpha = outroEnabled ? anim(outroLocal, 0, 8, "out") : 0;
 
   const normalizedScenes: SceneItem[] =
     scenes && scenes.length > 0
@@ -359,15 +383,17 @@ export const ReelVideo: React.FC<ReelProps> = ({
           zIndex: 20,
         }}
       >
-        <OffthreadVideo
-          src={staticFile(videoFile)}
-          style={{
-            width: "100%", height: "100%", objectFit: "cover",
-            objectPosition: objPos,
-            transform: `scale(${finalVideoScale})`,
-            transformOrigin: `50% ${targetFaceY}%`,
-          }}
-        />
+        <Sequence from={0} durationInFrames={mainVideoFrames} layout="none">
+          <OffthreadVideo
+            src={staticFile(videoFile)}
+            style={{
+              width: "100%", height: "100%", objectFit: "cover",
+              objectPosition: objPos,
+              transform: `scale(${finalVideoScale})`,
+              transformOrigin: `50% ${targetFaceY}%`,
+            }}
+          />
+        </Sequence>
       </div>
 
       {/* Deterministic Studio Motion Graphics Stage */}
@@ -430,6 +456,107 @@ export const ReelVideo: React.FC<ReelProps> = ({
             );
           })}
         </div>
+      )}
+
+      {/* Studio Outro CTA Card (configured via brand.json) */}
+      {inOutro && outroAlpha > 0.01 && (
+        <AbsoluteFill
+          dir="rtl"
+          style={{
+            background: palette.bg,
+            opacity: outroAlpha,
+            zIndex: 45,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "80px 72px",
+            gap: 34,
+            fontFamily: ARABIC_FONT,
+            boxSizing: "border-box",
+          }}
+        >
+          <div
+            style={{
+              width: 128,
+              height: 128,
+              borderRadius: 36,
+              background: `${palette.accent}22`,
+              border: `3px solid ${palette.accent}`,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              transform: `scale(${range(anim(outroLocal, 0, 12, "out"), 0.82, 1)})`,
+              boxShadow: `0 0 60px ${palette.accent}44`,
+            }}
+          >
+            <TechIcon name="cloud" color={palette.accent} size={66} />
+          </div>
+
+          {brandHandle ? (
+            <div
+              dir="ltr"
+              style={{
+                fontFamily: LATIN_FONT,
+                fontSize: 42,
+                fontWeight: 900,
+                color: palette.accent,
+                background: `${palette.accent}18`,
+                border: `2px solid ${palette.accent}66`,
+                padding: "12px 34px",
+                borderRadius: 999,
+              }}
+            >
+              {brandHandle}
+            </div>
+          ) : null}
+
+          {outro?.headline && (
+            <div
+              style={{
+                fontSize: 54,
+                fontWeight: 900,
+                color: palette.text,
+                textAlign: "center",
+                lineHeight: 1.3,
+              }}
+            >
+              {outro.headline}
+            </div>
+          )}
+
+          {outro?.subtext && (
+            <div
+              style={{
+                fontSize: 34,
+                fontWeight: 700,
+                color: palette.muted,
+                textAlign: "center",
+                lineHeight: 1.4,
+              }}
+            >
+              {outro.subtext}
+            </div>
+          )}
+
+          {outro?.cta && (
+            <div
+              style={{
+                marginTop: 12,
+                fontSize: 36,
+                fontWeight: 900,
+                color: "#070b14",
+                background: palette.accent,
+                padding: "18px 46px",
+                borderRadius: 999,
+                boxShadow: `0 18px 42px ${palette.accent}55`,
+                transform: `scale(${range(anim(outroLocal, 4, 16, "out"), 0.88, 1)})`,
+              }}
+            >
+              {outro.cta}
+            </div>
+          )}
+        </AbsoluteFill>
       )}
     </AbsoluteFill>
   );

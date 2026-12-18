@@ -152,6 +152,7 @@ class SceneModel(BaseModel):
         "code_terminal",
         "architecture_flow",
         "stat_hero",
+        "image_showcase",
     ] = "concept_grid"
     zoom: Literal["in", "out", "none"] = "none"
     start: float = 0.0
@@ -166,6 +167,7 @@ class SceneModel(BaseModel):
     stat_value: str = ""
     stat_unit: str = ""
     code_lines: list[str] = Field(default_factory=list)
+    image: str = ""
     cards: list[CardModel] = Field(default_factory=list)
     visual_concept: str = ""
     elements: list[str] = Field(default_factory=list)
@@ -1047,7 +1049,7 @@ def _proofread_words(
 # ---------------------------------------------------------------------------
 _VALID_TEMPLATES = {
     "compare", "status_focus", "steps_flow", "concept_grid",
-    "code_terminal", "architecture_flow", "stat_hero",
+    "code_terminal", "architecture_flow", "stat_hero", "image_showcase",
 }
 
 
@@ -1061,6 +1063,7 @@ def _normalize_plan(
     words: list[dict[str, Any]],
     duration: float,
     brand_cfg: dict[str, Any],
+    available_assets: list[str] | None = None,
 ) -> DirectorPlan:
     pal_raw = dict(raw_dict.get("palette") if isinstance(raw_dict.get("palette"), dict) else {})
     if isinstance(brand_cfg.get("palette"), dict):
@@ -1116,6 +1119,12 @@ def _normalize_plan(
             g_lvl = 0.5
 
         code_lines = [str(ln).rstrip() for ln in (sc.get("code_lines") or []) if str(ln).strip()][:7]
+        valid_assets = set(available_assets or [])
+        img_rel = str(sc.get("image", "") or "").strip()
+        if img_rel and img_rel not in valid_assets and not (PUBLIC_DIR / img_rel).exists():
+            img_rel = ""
+        if template == "image_showcase" and not img_rel:
+            template = "concept_grid"
 
         cleaned.append(
             SceneModel(
@@ -1135,6 +1144,7 @@ def _normalize_plan(
                 stat_value=_clean_mixed_phrase(str(sc.get("stat_value", "")))[:12],
                 stat_unit=_clean_mixed_phrase(str(sc.get("stat_unit", "")))[:32],
                 code_lines=code_lines,
+                image=img_rel,
                 cards=norm_cards,
                 visual_concept=str(sc.get("visual_concept", "")).strip(),
                 elements=[_clean_mixed_phrase(str(x)) for x in (sc.get("elements") or []) if str(x).strip()][:4],
@@ -1182,7 +1192,7 @@ def _normalize_plan(
     if duration >= 10.0 and len(merged) >= 3:
         for i in range(1, len(merged)):
             sc = merged[i]
-            has_content = bool(sc.title or sc.cards or sc.elements or sc.gauge_label or sc.code_lines or sc.stat_value)
+            has_content = bool(sc.title or sc.cards or sc.elements or sc.gauge_label or sc.code_lines or sc.stat_value or sc.image)
             if sc.layout == "full" and has_content and merged[i - 1].layout == "full":
                 sc.layout = "split" if len(sc.cards) >= 2 else "pip"
         vis = [s for s in merged if s.layout != "full"]
@@ -1207,6 +1217,7 @@ def _direct_bespoke_plan(
     style_note: str = "",
     heard_transcript: str = "",
     brand_cfg: dict[str, Any] | None = None,
+    available_assets: list[str] | None = None,
 ) -> DirectorPlan:
     brand_cfg = brand_cfg or {}
     combined_style = " | ".join(
@@ -1214,6 +1225,12 @@ def _direct_bespoke_plan(
     )
     transcript_timed = " ".join(f"[{w['start']}s]{w['word']}" for w in words)
     source_truth = heard_transcript.strip() or " ".join(w["word"] for w in words)
+    assets_list = available_assets or []
+    assets_prompt = (
+        f"\n   - `image_showcase`: لعرض صورة أو سكرينشوت حقيقية في حقل `image` من القائمة المتاحة فقط: {json.dumps(assets_list, ensure_ascii=False)} (استخدم كل صورة في المشهد الأنسب لها)."
+        if assets_list
+        else ""
+    )
 
     prompt = f"""أنت Creative Director عالمي لإنتاج فيديوهات Reels تعليمية تقنية بأسلوب Vox و Ali Abdaal و Fireship.
 مدة الفيديو: {duration:.2f} ثانية.
@@ -1239,7 +1256,7 @@ def _direct_bespoke_plan(
    - `stat_hero`: عند ذكر **رقم حقيقي صريح** في الصوت فقط (`stat_value` مثل "99.9%" أو "3x"، `stat_unit`، `elements`).
    - `status_focus`: التركيز على حالة أو فكرة (`gauge_label` كلمة واحدة، `gauge_caption` كلمة أو كلمتان قصيرتان فقط، `gauge_level`, `elements`, `footer_note`).
    - `steps_flow`: خطوات متسلسلة (2–4 عناصر داخل `cards`).
-   - `concept_grid`: شبكة مفاهيم (2–4 عناصر داخل `cards`).
+   - `concept_grid`: شبكة مفاهيم (2–4 عناصر داخل `cards`).{assets_prompt}
 5. **الإيقاع:** كل مشهد بين 2.5 و6.5 ثوانٍ. الأيقونات المسموحة: `wifi|video|zap|cloud|shield|db|net|code|chart|layer|server`.
 
 أخرج JSON Object واحد فقط بالشكل التالي:
@@ -1250,7 +1267,7 @@ def _direct_bespoke_plan(
     {{
       "id": "s1",
       "layout": "full|pip|split|full_graphic",
-      "template": "compare|status_focus|steps_flow|concept_grid|code_terminal|architecture_flow|stat_hero",
+      "template": "compare|status_focus|steps_flow|concept_grid|code_terminal|architecture_flow|stat_hero|image_showcase",
       "zoom": "in|out|none",
       "start": 0.0,
       "end": 3.5,
@@ -1264,6 +1281,7 @@ def _direct_bespoke_plan(
       "stat_value": "",
       "stat_unit": "",
       "code_lines": [],
+      "image": "",
       "cards": [{{"title": "...", "subtitle": "...", "badge": "...", "icon": "...", "tone": "...", "level": 0.8}}],
       "elements": ["..."],
       "footer_note": ""
@@ -1292,7 +1310,7 @@ def _direct_bespoke_plan(
 
     if not raw_dict.get("scenes"):
         raise RuntimeError(f"Director LLM failed to produce valid scenes JSON after 2 attempts: {last_err}")
-    return _normalize_plan(raw_dict, words, duration, brand_cfg)
+    return _normalize_plan(raw_dict, words, duration, brand_cfg, available_assets=assets_list)
 
 
 # ---------------------------------------------------------------------------
@@ -1486,6 +1504,124 @@ Return ONLY JSON:
 # ---------------------------------------------------------------------------
 # Main Pipeline
 # ---------------------------------------------------------------------------
+
+def _stage_assets(assets: list[str] | None) -> list[str]:
+    if not assets:
+        return []
+    dst_dir = PUBLIC_DIR / "assets"
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    staged: list[str] = []
+    exts = {".png", ".jpg", ".jpeg", ".webp"}
+    for raw_item in assets:
+        p = Path(raw_item).expanduser().resolve()
+        if not p.exists():
+            _log(f"Asset not found (skipped): {p}")
+            continue
+        files = sorted(f for f in p.iterdir() if f.suffix.lower() in exts) if p.is_dir() else [p]
+        for f in files:
+            if f.suffix.lower() not in exts:
+                continue
+            safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", f.name)
+            shutil.copy2(f, dst_dir / safe_name)
+            rel = f"assets/{safe_name}"
+            if rel not in staged:
+                staged.append(rel)
+    if staged:
+        _log(f"Staged {len(staged)} image asset(s) for image_showcase: {staged}")
+    return staged
+
+
+def _print_plan_preview(heard_transcript: str, plan: DirectorPlan, props_file: Path, video_path: Path) -> None:
+    print("\n" + "=" * 68)
+    print("  PLAN-ONLY PREVIEW — Review & edit props.json before rendering")
+    print("=" * 68)
+    print(f"Transcript: {heard_transcript}\n")
+    for s in plan.scenes:
+        extra = f" | image={s.image}" if s.image else (f" | stat={s.stat_value}" if s.stat_value else "")
+        print(f"  [{s.id}] {s.start:5.2f}s - {s.end:5.2f}s | {s.layout:12s} | {s.template:17s} | {s.title}{extra}")
+        if s.cards:
+            print("       cards:", " / ".join(f"{c.title} ({c.badge})" if c.badge else c.title for c in s.cards))
+        if s.elements:
+            print("       elements:", " | ".join(s.elements))
+        if s.code_lines:
+            print("       code:", " ; ".join(s.code_lines[:3]))
+        if s.footer_note:
+            print(f"       footer: {s.footer_note}")
+    print("-" * 68)
+    print(f"Edit file : {props_file}")
+    print(f"Then run  : {sys.executable} {Path(__file__)} \"{video_path}\" --rerender-only")
+    print("=" * 68 + "\n", flush=True)
+
+
+def _auto_clip_video(
+    video: Path,
+    hw: HardwareProfile,
+    language: str,
+    resolved_model: str,
+    count: int = 1,
+    min_sec: int = 25,
+    max_sec: int = 55,
+) -> list[Path]:
+    meta = _probe_video_meta(video, hw.ffprobe_bin)
+    duration = float(meta["duration"])
+    if duration <= max_sec + 5:
+        _log(f"Auto-clip skipped: video is already {duration:.1f}s (<= {max_sec + 5}s).")
+        return [video]
+
+    vid_hash = _fast_file_hash(video)
+    asr_dir = CACHE_ROOT / f"{vid_hash}_autoclip_asr"
+    asr_dir.mkdir(parents=True, exist_ok=True)
+    cached_w = asr_dir / f"words_{language}_{resolved_model}.json"
+    if cached_w.exists():
+        words = json.loads(cached_w.read_text(encoding="utf-8"))
+        _log(f"Auto-clip cache hit: {len(words)} words.")
+    else:
+        words = _transcribe_words(video, hw, language=language, model_name=resolved_model)
+        cached_w.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    if not words:
+        return [video]
+
+    timed = " ".join(f"[{w['start']}s]{w['word']}" for w in words)
+    prompt = f"""أنت مونتير Reels محترف. لديك فيديو طويل مدته {duration:.1f} ثانية.
+اختر أفضل {count} مقطع/مقاطع مستقلة وذات قيمة عالية (مدة كل مقطع بين {min_sec} و{max_sec} ثانية).
+قواعد صارمة:
+1. يبدأ كل مقطع ببداية جملة أو سؤال قوي (Hook) وينتهي بنهاية جملة كاملة تماماً (ممنوع القص في منتصف الجملة أبداً).
+2. التوقيتات start و end يجب أن تطابق التوقيتات الموجودة في النص بالثانية.
+3. لا تجعل المقاطع تتداخل مع بعضها.
+
+النص بالتوقيتات:
+{timed[:14000]}
+
+أخرج JSON Object واحد فقط:
+{{"clips": [{{"start": 15.0, "end": 54.5, "reason": "سؤال قوي مع إجابة مكتملة"}}]}}"""
+
+    raw, _ = _llm_text_call(prompt, temperature=0.15, json_mode=True)
+    m = re.search(r"\{.*\}", raw, flags=re.S)
+    parsed = json.loads(m.group(0)) if m else {}
+    clips_spec = parsed.get("clips") or []
+    out_paths: list[Path] = []
+    for idx, c in enumerate(clips_spec[: max(1, count)], start=1):
+        s = max(0.0, float(c.get("start", 0.0)) - 0.12)
+        e = min(duration, float(c.get("end", min(duration, s + max_sec))) + 0.18)
+        if e - s < 10.0:
+            continue
+        clip_out = video.with_name(f"{video.stem}_clip{idx}.mp4")
+        _log(f"Auto-clip #{idx}: {s:.2f}s -> {e:.2f}s ({e - s:.1f}s) | {c.get('reason', '')}")
+
+        def _cut_cmd(h: HardwareProfile, _s=s, _d=e - s, _o=clip_out):
+            return [
+                h.ffmpeg_bin, "-y", "-v", "error",
+                "-ss", f"{_s:.3f}", "-i", str(video), "-t", f"{_d:.3f}",
+                *_video_encode_args(h, crf=18),
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(_o),
+            ]
+
+        if _encode_with_fallback(_cut_cmd, hw) and clip_out.exists():
+            out_paths.append(clip_out)
+    return out_paths or [video]
+
+
 def render_reel(
     video_path: str,
     language: str = "ar",
@@ -1501,6 +1637,11 @@ def render_reel(
     crf: int = 18,
     force_rebuild: bool = False,
     rerender_only: bool = False,
+    plan_only: bool = False,
+    auto_clip: bool = False,
+    auto_clip_count: int = 1,
+    assets: list[str] | None = None,
+    enable_outro: bool = True,
 ) -> dict[str, Any]:
     if not (STUDIO_DIR / "node_modules/remotion").exists():
         return {"status": "error", "message": f"Remotion is not installed in {STUDIO_DIR}"}
@@ -1518,6 +1659,36 @@ def render_reel(
     video = Path(video_path).expanduser().resolve()
     if not video.exists():
         return {"status": "error", "message": f"Video not found: {video}"}
+
+    resolved_model_early = hw.default_whisper_model if whisper_model in ("", "auto") else whisper_model
+    if auto_clip and not rerender_only:
+        clips = _auto_clip_video(video, hw, language, resolved_model_early, count=max(1, int(auto_clip_count)))
+        if len(clips) > 1 or clips[0] != video:
+            results = []
+            for cp in clips:
+                results.append(
+                    render_reel(
+                        video_path=str(cp),
+                        language=language,
+                        whisper_model=whisper_model,
+                        style_note=style_note,
+                        brand_handle=brand_handle,
+                        enhance_audio=enhance_audio,
+                        trim_silence=trim_silence,
+                        enable_judge=enable_judge,
+                        show_captions=show_captions,
+                        enable_sfx=enable_sfx,
+                        fps=fps,
+                        crf=crf,
+                        force_rebuild=force_rebuild,
+                        rerender_only=False,
+                        plan_only=plan_only,
+                        auto_clip=False,
+                        assets=assets,
+                        enable_outro=enable_outro,
+                    )
+                )
+            return results[0] if len(results) == 1 else {"status": "ok", "mode": "auto_clip_batch", "clips": results}
 
     PUBLIC_DIR.mkdir(parents=True, exist_ok=True)
     SRC_DIR.mkdir(parents=True, exist_ok=True)
@@ -1549,7 +1720,9 @@ def render_reel(
     color_grade = os.environ.get("STUDIO_COLOR_GRADE", "studio_v2").strip().lower()
     proc_sig = _short_hash(f"t={trim_silence}|e={enhance_audio}|fps={fps}|cg={color_grade}")
     brand_sig = _short_hash(json.dumps(brand_cfg, sort_keys=True)) if brand_cfg else "nobrand"
-    style_sig = _short_hash(f"v4.0|{brand_sig}|{style_note.strip()}")
+    staged_assets = _stage_assets(assets)
+    assets_sig = _short_hash(",".join(staged_assets)) if staged_assets else "noassets"
+    style_sig = _short_hash(f"v4.5|{brand_sig}|{assets_sig}|{style_note.strip()}")
     resolved_model = hw.default_whisper_model if whisper_model in ("", "auto") else whisper_model
 
     cache_dir = CACHE_ROOT / f"{vid_hash}_{proc_sig}"
@@ -1618,7 +1791,7 @@ def render_reel(
         _log(f"Cache hit: director plan ({len(plan.scenes)} scenes).")
     else:
         plan = _direct_bespoke_plan(
-            words, duration, style_note=style_note, heard_transcript=heard_transcript, brand_cfg=brand_cfg
+            words, duration, style_note=style_note, heard_transcript=heard_transcript, brand_cfg=brand_cfg, available_assets=staged_assets
         )
         _attach_scene_face_anchors(cached_video, plan, face_anchor)
         cached_plan.write_text(json.dumps(plan.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1632,24 +1805,46 @@ def render_reel(
         sfx_file = "sfx.wav"
     bgm_file = "bgm.mp3" if (PUBLIC_DIR / "bgm.mp3").exists() else ""
 
+    video_frames = max(30, int(round(duration * fps)))
+    outro_cfg = brand_cfg.get("outro") if (enable_outro and isinstance(brand_cfg.get("outro"), dict)) else {}
+    outro_enabled = bool(outro_cfg.get("enabled") and (outro_cfg.get("headline") or resolved_handle))
+    outro_frames = max(24, int(round(float(outro_cfg.get("durationSec", 1.6)) * fps))) if outro_enabled else 0
+
     props = {
         "videoFile": "input.mp4",
         "bgmFile": bgm_file,
         "sfxFile": sfx_file,
         "fps": fps,
         "brandHandle": resolved_handle,
+        "outro": outro_cfg if outro_enabled else {"enabled": False},
+        "videoDurationFrames": video_frames,
         "sourceWidth": int(meta["width"]),
         "sourceHeight": int(meta["height"]),
         "faceAnchor": face_anchor,
         "palette": plan.palette.model_dump(),
         "keywords": plan.keywords,
         "showCaptions": show_captions,
-        "durationInFrames": max(30, int(round(duration * fps))),
+        "durationInFrames": video_frames + outro_frames,
         "words": words,
         "scenes": [s.model_dump() for s in plan.scenes],
     }
     props_file.write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
     (cache_dir / "props.json").write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    if plan_only:
+        _print_plan_preview(heard_transcript, plan, props_file, video)
+        return {
+            "status": "plan_ready",
+            "mode": "plan_only",
+            "props_json": str(props_file),
+            "duration_sec": round(duration, 2),
+            "outro_enabled": outro_enabled,
+            "scenes_count": len(plan.scenes),
+            "layouts": [s.layout for s in plan.scenes],
+            "templates": [s.template for s in plan.scenes if s.layout != "full"],
+            "heard_transcript": heard_transcript,
+            "next_step": f"Edit {props_file} if needed, then re-run with --rerender-only",
+        }
 
     # Stage 7: Visual Judge QA
     if enable_judge:
@@ -1703,6 +1898,11 @@ def _build_cli() -> argparse.ArgumentParser:
     p.add_argument("--enable-sfx", default=True, action=argparse.BooleanOptionalAction)
     p.add_argument("--force-rebuild", default=False, action=argparse.BooleanOptionalAction)
     p.add_argument("--rerender-only", default=False, action=argparse.BooleanOptionalAction)
+    p.add_argument("--plan-only", default=False, action=argparse.BooleanOptionalAction)
+    p.add_argument("--auto-clip", default=False, action=argparse.BooleanOptionalAction)
+    p.add_argument("--auto-clip-count", type=int, default=1)
+    p.add_argument("--assets", nargs="*", default=[], help="Image files or folder for image_showcase")
+    p.add_argument("--outro", default=True, action=argparse.BooleanOptionalAction)
     p.add_argument("--probe-only", action="store_true", help="Print detected hardware profile and exit")
     return p
 
@@ -1731,6 +1931,11 @@ if __name__ == "__main__":
             crf=args.crf,
             force_rebuild=args.force_rebuild,
             rerender_only=args.rerender_only,
+            plan_only=args.plan_only,
+            auto_clip=args.auto_clip,
+            auto_clip_count=args.auto_clip_count,
+            assets=args.assets,
+            enable_outro=args.outro,
         )
         print(RESULT_MARKER + json.dumps(res, ensure_ascii=False), flush=True)
     except Exception as exc:

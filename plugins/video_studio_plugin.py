@@ -29,11 +29,16 @@ def video_studio_create_reel(
     enable_judge: bool = True,
     show_captions: bool = False,
     enable_sfx: bool = True,
+    enable_outro: bool = True,
     fps: int = 30,
     force_rebuild: bool = False,
     rerender_only: bool = False,
+    plan_only: bool = False,
+    auto_clip: bool = False,
+    auto_clip_count: int = 1,
+    assets: list[str] | None = None,
 ) -> dict:
-    """Autonomously edits a raw video into a studio-grade 9:16 1080x1920 MP4 using hardware-aware faster-whisper, per-scene dynamic face tracking, 7 deterministic Remotion motion-graphic templates (compare, status_focus, steps_flow, concept_grid, code_terminal, architecture_flow, stat_hero), optional auto-ducked BGM + subtle SFX, brand.json identity, stage caching, and Visual Judge QA."""
+    """Autonomously edits a raw video into a studio-grade 9:16 1080x1920 MP4 using hardware-aware faster-whisper, per-scene dynamic face tracking, 8 deterministic Remotion templates (compare, status_focus, steps_flow, concept_grid, code_terminal, architecture_flow, stat_hero, image_showcase), --plan-only preview, --auto-clip from long videos, brand.json identity + Outro CTA, auto-ducked BGM, and Visual Judge QA."""
     py = _studio_python()
     if py and _ENGINE_PATH.exists():
         cmd = [
@@ -48,9 +53,15 @@ def video_studio_create_reel(
             "--enable-judge" if enable_judge else "--no-enable-judge",
             "--show-captions" if show_captions else "--no-show-captions",
             "--enable-sfx" if enable_sfx else "--no-enable-sfx",
+            "--outro" if enable_outro else "--no-outro",
             "--force-rebuild" if force_rebuild else "--no-force-rebuild",
             "--rerender-only" if rerender_only else "--no-rerender-only",
+            "--plan-only" if plan_only else "--no-plan-only",
+            "--auto-clip" if auto_clip else "--no-auto-clip",
+            "--auto-clip-count", str(max(1, int(auto_clip_count))),
         ]
+        if assets:
+            cmd += ["--assets", *assets]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         for line in reversed(proc.stdout.splitlines()):
             if line.startswith(_RESULT_MARKER):
@@ -75,7 +86,12 @@ def video_studio_create_reel(
         enable_judge=enable_judge,
         show_captions=show_captions,
         enable_sfx=enable_sfx,
+        enable_outro=enable_outro,
         fps=fps,
         force_rebuild=force_rebuild,
         rerender_only=rerender_only,
+        plan_only=plan_only,
+        auto_clip=auto_clip,
+        auto_clip_count=auto_clip_count,
+        assets=assets,
     )

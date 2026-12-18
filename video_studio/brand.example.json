@@ -1,8 +1,15 @@
 {
   "handle": "@hany.cloud",
-  "style_note": "Dark enterprise cloud & cybersecurity aesthetic with high contrast",
+  "style_note": "Dark enterprise Cloud & Cybersecurity studio aesthetic with crisp high contrast",
   "palette": {
     "accent": "#38bdf8",
     "accent2": "#34d399"
+  },
+  "outro": {
+    "enabled": true,
+    "durationSec": 1.6,
+    "headline": "احفظ الفيديو للرجوع له لاحقاً",
+    "subtext": "Cloud Architecture · Linux · Security",
+    "cta": "تابع للمزيد"
   }
 }

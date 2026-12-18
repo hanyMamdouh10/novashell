@@ -1,4 +1,5 @@
 import React from "react";
+import { Img, staticFile } from "remotion";
 import {
   DynamicPalette,
   ARABIC_FONT,
@@ -31,7 +32,8 @@ export interface StudioSceneData {
     | "concept_grid"
     | "code_terminal"
     | "architecture_flow"
-    | "stat_hero";
+    | "stat_hero"
+    | "image_showcase";
   title?: string;
   subtitle?: string;
   icon?: string;
@@ -42,6 +44,8 @@ export interface StudioSceneData {
   stat_value?: string;
   stat_unit?: string;
   code_lines?: string[];
+  image?: string;
+  image_caption?: string;
   cards?: StudioCardItem[];
   elements?: string[];
   footer_note?: string;
@@ -206,8 +210,10 @@ export const StudioScene: React.FC<StudioSceneProps> = ({
 
   const template =
     scene.template ||
-    (codeLines.length > 0
-      ? "code_terminal"
+    (scene.image
+      ? "image_showcase"
+      : codeLines.length > 0
+        ? "code_terminal"
       : scene.stat_value
         ? "stat_hero"
         : cards.length === 2
@@ -229,6 +235,80 @@ export const StudioScene: React.FC<StudioSceneProps> = ({
     transform: `translateY(${range(enter, 10, 0)}px)`,
     boxSizing: "border-box",
   };
+
+  // 0) IMAGE_SHOWCASE (Screenshots / Architecture Diagrams / AWS Console)
+  if (template === "image_showcase" && scene.image) {
+    const zoomT = anim(localFrame, 0, Math.max(24, sceneFrames), "inOut");
+    const imgH = compact ? 520 : isFullGraphic ? 920 : 680;
+    return (
+      <div dir="rtl" style={wrapStyle}>
+        <HeaderBar title={scene.title} icon={scene.icon || "layer"} color={toneColor} palette={palette} compact={compact} />
+
+        <div
+          style={{
+            width: "100%",
+            background: "#0b101b",
+            border: `2px solid ${toneColor}66`,
+            borderRadius: 28,
+            overflow: "hidden",
+            boxShadow: "0 24px 56px rgba(0,0,0,0.48)",
+            boxSizing: "border-box",
+          }}
+        >
+          {scene.subtitle && (
+            <div
+              dir="ltr"
+              style={{
+                background: "#161d2e",
+                padding: "14px 22px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                borderBottom: `1px solid ${palette.cardBorder}`,
+              }}
+            >
+              <div style={{ display: "flex", gap: 9 }}>
+                <span style={{ width: 14, height: 14, borderRadius: "50%", background: "#f87171", display: "inline-block" }} />
+                <span style={{ width: 14, height: 14, borderRadius: "50%", background: "#fbbf24", display: "inline-block" }} />
+                <span style={{ width: 14, height: 14, borderRadius: "50%", background: "#34d399", display: "inline-block" }} />
+              </div>
+              <div style={{ fontFamily: LATIN_FONT, fontSize: 22, fontWeight: 700, color: palette.muted }}>
+                {scene.subtitle}
+              </div>
+              <div style={{ width: 54 }} />
+            </div>
+          )}
+
+          <div
+            style={{
+              width: "100%",
+              height: imgH,
+              overflow: "hidden",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              background: "#070b14",
+              padding: 14,
+              boxSizing: "border-box",
+            }}
+          >
+            <Img
+              src={staticFile(scene.image)}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "contain",
+                borderRadius: 16,
+                transform: `scale(${range(zoomT, 1.0, 1.05)})`,
+              }}
+            />
+          </div>
+        </div>
+
+        <FooterBanner text={scene.image_caption || scene.footer_note} color={toneColor} palette={palette} compact={compact} highlight />
+      </div>
+    );
+  }
 
   // 1) COMPARE
   if (template === "compare") {
