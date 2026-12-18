@@ -352,6 +352,7 @@ def _load_brand_config() -> dict[str, Any]:
 def _clean_mixed_phrase(text: str) -> str:
     text = re.sub(r"\bالـ\s*([A-Za-z0-9])", r"\1", str(text or ""))
     text = re.sub(r"\bال([A-Za-z])", r"\1", text)
+    text = re.sub(r"\bللـ?\s*([A-Za-z])", r"لـ \1", text)
     text = re.sub(r"\b([A-Za-z]+)\b", lambda m: _TECH_CASE.get(m.group(1).lower(), m.group(1)), text)
     return re.sub(r"\s+", " ", text).strip()
 
@@ -1254,7 +1255,7 @@ def _direct_bespoke_plan(
    - `architecture_flow`: مخطط معماري أو مسار بيانات (مثل Client -> API -> Server -> DB) مع 2–4 عُقد في `cards` (title, subtitle, badge مثل HTTPS/SQL/Kernel, icon, tone).
    - `code_terminal`: عند ذكر أمر Terminal أو كود أو Config حقيقي (`code_lines`: 2–6 أسطر قصيرة واضحة، `subtitle`: اسم الملف أو bash).
    - `stat_hero`: عند ذكر **رقم حقيقي صريح** في الصوت فقط (`stat_value` مثل "99.9%" أو "3x"، `stat_unit`، `elements`).
-   - `status_focus`: التركيز على حالة أو فكرة (`gauge_label` كلمة واحدة، `gauge_caption` كلمة أو كلمتان قصيرتان فقط، `gauge_level`, `elements`, `footer_note`).
+   - `status_focus`: التركيز على حالة أو فكرة (`gauge_label` كلمة إنجليزية قصيرة جداً 3 إلى 5 حروف فقط مثل CORE أو HIGH أو FAST أو DEEP، `gauge_caption` كلمة أو كلمتان قصيرتان فقط، `gauge_level`, `elements`, `footer_note`).
    - `steps_flow`: خطوات متسلسلة (2–4 عناصر داخل `cards`).
    - `concept_grid`: شبكة مفاهيم (2–4 عناصر داخل `cards`).{assets_prompt}
 5. **الإيقاع:** كل مشهد بين 2.5 و6.5 ثوانٍ. الأيقونات المسموحة: `wifi|video|zap|cloud|shield|db|net|code|chart|layer|server`.

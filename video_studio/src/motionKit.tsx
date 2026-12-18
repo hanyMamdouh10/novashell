@@ -121,6 +121,13 @@ export const RadialGauge: React.FC<{
   const p = Math.max(0, Math.min(1, progress));
   const r = 42;
   const circ = 2 * Math.PI * r;
+  const trimmed = (valueLabel || "").trim();
+  const len = trimmed.length;
+  const valScale = len <= 4 ? 0.205 : len <= 6 ? 0.16 : len <= 8 ? 0.128 : 0.105;
+  const valFontSize = Math.round(size * valScale);
+  const capFontSize = Math.max(15, Math.round(size * 0.082));
+  const isLatin = /^[A-Za-z0-9\+\-%.$]+$/.test(trimmed);
+
   return (
     <div style={{ position: "relative", width: size, height: size, display: "flex", alignItems: "center", justifyContent: "center" }}>
       <svg width={size} height={size} viewBox="0 0 100 100" style={{ transform: "rotate(-90deg)" }}>
@@ -140,32 +147,45 @@ export const RadialGauge: React.FC<{
       <div
         style={{
           position: "absolute",
-          maxWidth: size * 0.68,
-          padding: "0 6px",
-          textAlign: "center",
+          inset: 0,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
+          padding: `0 ${Math.round(size * 0.15)}px`,
+          textAlign: "center",
+          gap: 4,
+          boxSizing: "border-box",
         }}
       >
-        <div dir="ltr" style={{ fontFamily: LATIN_FONT, fontSize: size * 0.21, fontWeight: 900, color: textColor, lineHeight: 1.08 }}>
-          {valueLabel}
+        <div
+          dir={isLatin ? "ltr" : "rtl"}
+          style={{
+            fontFamily: isLatin ? LATIN_FONT : ARABIC_FONT,
+            fontSize: valFontSize,
+            fontWeight: 900,
+            color: textColor,
+            lineHeight: 1.05,
+            maxWidth: "100%",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {trimmed}
         </div>
-        {caption && (
+        {caption ? (
           <div
             style={{
-              fontSize: Math.max(15, Math.round(size * 0.082)),
+              fontFamily: ARABIC_FONT,
+              fontSize: capFontSize,
               fontWeight: 700,
-              color: color,
-              marginTop: 5,
+              color,
               lineHeight: 1.2,
-              overflowWrap: "break-word",
+              maxWidth: "100%",
             }}
           >
             {caption}
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );
