@@ -20,6 +20,8 @@ def _studio_python() -> Path | None:
 @nova_tool(read_only=False)
 def video_studio_create_reel(
     video_path: str,
+    aspect: str = "9:16",
+    ambient_style: str = "auto",
     language: str = "ar",
     whisper_model: str = "auto",
     style_note: str = "",
@@ -38,11 +40,13 @@ def video_studio_create_reel(
     auto_clip_count: int = 1,
     assets: list[str] | None = None,
 ) -> dict:
-    """Autonomously edits a raw video into a studio-grade 9:16 1080x1920 MP4 using hardware-aware faster-whisper, per-scene dynamic face tracking, 8 deterministic Remotion templates (compare, status_focus, steps_flow, concept_grid, code_terminal, architecture_flow, stat_hero, image_showcase), --plan-only preview, --auto-clip from long videos, brand.json identity + Outro CTA, auto-ducked BGM, and Visual Judge QA."""
+    """Dynamic NovaShell Video Studio v5.0: supports dual aspect (9:16 Reels or 16:9 YouTube Omar Maher side_card), 9 deterministic templates including word-synced glowing roadmap_path, dynamic speaker-aware card positioning, per-scene accent tints, ambient backgrounds, auto-clip, plan-only preview, and Outro CTA."""
     py = _studio_python()
     if py and _ENGINE_PATH.exists():
         cmd = [
             str(py), str(_ENGINE_PATH), video_path,
+            "--aspect", aspect,
+            "--ambient", ambient_style,
             "--language", language,
             "--whisper-model", whisper_model,
             "--style-note", style_note,
@@ -76,22 +80,11 @@ def video_studio_create_reel(
     from core import video_studio_engine
 
     return video_studio_engine.render_reel(
-        video_path=video_path,
-        language=language,
-        whisper_model=whisper_model,
-        style_note=style_note,
-        brand_handle=brand_handle,
-        enhance_audio=enhance_audio,
-        trim_silence=trim_silence,
-        enable_judge=enable_judge,
-        show_captions=show_captions,
-        enable_sfx=enable_sfx,
-        enable_outro=enable_outro,
-        fps=fps,
-        force_rebuild=force_rebuild,
-        rerender_only=rerender_only,
-        plan_only=plan_only,
-        auto_clip=auto_clip,
-        auto_clip_count=auto_clip_count,
-        assets=assets,
+        video_path=video_path, aspect=aspect, ambient_style=ambient_style,
+        language=language, whisper_model=whisper_model, style_note=style_note,
+        brand_handle=brand_handle, enhance_audio=enhance_audio, trim_silence=trim_silence,
+        enable_judge=enable_judge, show_captions=show_captions, enable_sfx=enable_sfx,
+        enable_outro=enable_outro, fps=fps, force_rebuild=force_rebuild,
+        rerender_only=rerender_only, plan_only=plan_only, auto_clip=auto_clip,
+        auto_clip_count=auto_clip_count, assets=assets,
     )

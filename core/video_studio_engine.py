@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """
-NovaShell Video Studio Engine v4.0 (Cross-platform Ubuntu / Windows)
-- Auto hardware profile: RTX CUDA large-v3-turbo/medium + NVENC vs CPU int8 + libx264
-- Per-scene dynamic local face tracking (MediaPipe / OpenCV-Haar -> Vision fallback)
-- Content-addressed split ASR & preprocess caching
-- HDR->SDR safe preprocessing, slice+concat silence trimming, audio mastering (-14 LUFS)
-- Optional brand identity preset (~/.novashell/video_studio/brand.json)
-- 7 deterministic StudioScenes templates (compare, status_focus, steps_flow, concept_grid,
-  code_terminal, architecture_flow, stat_hero) + optional custom TSX mode
-- Strict JSON-mode Gemini Director, audio-first Egyptian Arabic proofreading, Visual Judge QA
+NovaShell Video Studio Engine v5.0 (Dynamic Dual-Aspect: 9:16 Reels & 16:9 YouTube)
+- Auto hardware profile: RTX CUDA large-v3-turbo/medium + NVENC vs CPU int8 small + libx264
+- Dynamic aspect ratio (--aspect auto|9:16|16:9) + speaker-aware floating glass side_card
+- 9 deterministic StudioScenes templates incl. Omar Maher-style glowing snake roadmap_path
+- Word-timestamp aligned step_times so every node/code line lights up when spoken
+- Per-scene dynamic face tracking, ambient style selector, scene accent tints, progressive chimes
+- --plan-only review, --auto-clip smart hook cutting, --assets screenshots, brand.json + Outro CTA
 """
 from __future__ import annotations
 
@@ -43,14 +41,13 @@ PUBLIC_DIR = STUDIO_DIR / "public"
 SRC_DIR = STUDIO_DIR / "src"
 CACHE_ROOT = STUDIO_DIR / "cache"
 BRAND_FILE = STUDIO_DIR / "brand.json"
-
 RESULT_MARKER = "__NOVA_RESULT__:"
 
 BILINGUAL_WHISPER_PROMPT = (
     "شرح تقني باللهجة المصرية مع مصطلحات إنجليزية بحروف إنجليزية مثل: "
     "Cloud, AWS, EC2, VPC, S3, RDS, Lambda, Server, Serverless, Network, API, REST, "
     "Docker, Kubernetes, Container, Kernel, VM, Linux, Nginx, Redis, SQL, Git, CI/CD, "
-    "DevOps, Cybersecurity, Quality, Bitrate, Video, Streaming, Terminal, Pipeline, AI, Python."
+    "DevOps, Cybersecurity, Problem Solving, Front-End, Developer, AI, Python, Terraform."
 )
 
 _TECH_CASE = {
@@ -63,7 +60,14 @@ _TECH_CASE = {
     "redis": "Redis", "serverless": "Serverless", "vm": "VM", "python": "Python",
     "javascript": "JavaScript", "typescript": "TypeScript", "react": "React",
     "ai": "AI", "llm": "LLM", "cpu": "CPU", "gpu": "GPU", "ram": "RAM",
-    "server": "Server", "network": "Network", "video": "Video", "buffer": "Buffer",
+    "server": "Server", "network": "Network", "video": "Video", "terraform": "Terraform",
+    "front-end": "Front-End", "backend": "Backend",
+}
+
+_AR_STOPWORDS = {
+    "في", "من", "على", "الى", "إلى", "عن", "مع", "هو", "هي", "هم", "ان", "إن",
+    "أن", "ده", "دي", "دا", "دول", "اللي", "كل", "بعد", "قبل", "او", "أو", "بس",
+    "يعني", "عشان", "لو", "لا", "ما", "مش", "ثم", "كان", "يكون", "هنا", "هناك",
 }
 
 TEMPLATE_WRAPPER_TSX = """import React from "react";
@@ -75,44 +79,6 @@ export const GeneratedScene: React.FC<GeneratedSceneProps> = (props) => {
   return <StudioScene {...props} />;
 };
 """
-
-FALLBACK_GENERATED_TSX = '''import React from "react";
-import { DynamicPalette, MixedText, TechIcon, anim, range } from "./motionKit";
-
-export interface GeneratedSceneProps {
-  scene: any;
-  localFrame: number;
-  sceneFrames: number;
-  fps: number;
-  palette: DynamicPalette;
-}
-
-export const GeneratedScene: React.FC<GeneratedSceneProps> = ({ scene, localFrame, palette }) => {
-  const enter = anim(localFrame, 0, 10);
-  const items: string[] = Array.isArray(scene.elements) ? scene.elements : [];
-  return (
-    <div dir="rtl" style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center", gap: 28, opacity: enter, transform: `translateY(${range(enter, 16, 0)}px)` }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
-        <div style={{ width: 78, height: 78, borderRadius: 22, background: palette.accentSoft, border: `2px solid ${palette.accent}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <TechIcon name="layer" color={palette.accent} size={44} />
-        </div>
-        {scene.title && (
-          <div style={{ fontSize: 46, fontWeight: 900, color: palette.text, lineHeight: 1.3 }}>
-            <MixedText text={scene.title} accentLatin={palette.accent} />
-          </div>
-        )}
-      </div>
-      <div style={{ width: "100%", display: "grid", gridTemplateColumns: items.length >= 2 ? "1fr 1fr" : "1fr", gap: 20 }}>
-        {items.slice(0, 4).map((el, i) => (
-          <div key={i} style={{ background: palette.cardBg, border: `2px solid ${palette.cardBorder}`, borderRadius: 24, padding: "28px 24px", fontSize: 32, fontWeight: 800, color: palette.text, textAlign: "center" }}>
-            <MixedText text={el} accentLatin={palette.accent} />
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
-'''
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +109,7 @@ class CardModel(BaseModel):
 
 class SceneModel(BaseModel):
     id: str = "s1"
-    layout: Literal["full", "pip", "split", "full_graphic"] = "full"
+    layout: Literal["full", "pip", "split", "full_graphic", "side_card"] = "full"
     template: Literal[
         "compare",
         "status_focus",
@@ -153,7 +119,11 @@ class SceneModel(BaseModel):
         "architecture_flow",
         "stat_hero",
         "image_showcase",
+        "roadmap_path",
     ] = "concept_grid"
+    card_side: Literal["auto", "left", "right"] = "auto"
+    scene_accent: str = ""
+    progress_badge: str = ""
     zoom: Literal["in", "out", "none"] = "none"
     start: float = 0.0
     end: float = 3.0
@@ -171,6 +141,7 @@ class SceneModel(BaseModel):
     cards: list[CardModel] = Field(default_factory=list)
     visual_concept: str = ""
     elements: list[str] = Field(default_factory=list)
+    step_times: list[float] = Field(default_factory=list)
     footer_note: str = ""
     faceAnchor: dict[str, float] | None = None
     words: list[dict[str, Any]] = Field(default_factory=list)
@@ -178,6 +149,7 @@ class SceneModel(BaseModel):
 
 class DirectorPlan(BaseModel):
     palette: PaletteModel = Field(default_factory=PaletteModel)
+    ambient_style: Literal["grid", "dots", "orbs", "mesh"] = "grid"
     keywords: list[str] = Field(default_factory=list)
     scenes: list[SceneModel] = Field(default_factory=list)
 
@@ -294,7 +266,6 @@ def _detect_hardware() -> HardwareProfile:
     nvenc_ok = bool(gpu_name) and _probe_nvenc(ffmpeg_bin)
     has_zscale = _probe_ffmpeg_filter(ffmpeg_bin, "zscale") and _probe_ffmpeg_filter(ffmpeg_bin, "tonemap")
 
-    # Tiered Whisper selection: RTX (>=7.5GB) -> large-v3-turbo | Mid GPU (>=3.5GB) -> medium | CPU -> small
     use_cuda = cuda_devices > 0 and gpu_vram >= 3500
     whisper_device = "cuda" if use_cuda else "cpu"
     whisper_compute = "float16" if use_cuda else "int8"
@@ -305,7 +276,6 @@ def _detect_hardware() -> HardwareProfile:
     else:
         default_whisper_model = "small"
 
-    # Safe Remotion concurrency thresholds
     if ram_avail < 4.5:
         concurrency = 2
     elif ram_avail < 10.0:
@@ -347,7 +317,7 @@ def _load_brand_config() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Text / Keys / Resilient Gemini Calls
+# Text / API Helpers (zero retired 404 models)
 # ---------------------------------------------------------------------------
 def _clean_mixed_phrase(text: str) -> str:
     text = re.sub(r"\bالـ\s*([A-Za-z0-9])", r"\1", str(text or ""))
@@ -384,8 +354,8 @@ def _llm_text_call(prompt: str, temperature: float = 0.25, json_mode: bool = Fal
     api_key = _find_gemini_api_key()
     preferred = os.environ.get("GEMINI_STUDIO_MODEL", "gemini-2.5-flash").strip()
     if api_key:
-        models = []
-        for m in (preferred, "gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        models: list[str] = []
+        for m in (preferred, "gemini-2.5-flash"):
             if m and m not in models:
                 models.append(m)
         last_err: Exception | str = ""
@@ -484,7 +454,6 @@ def _audio_call(prompt: str, video_path: Path, ffmpeg_bin: str) -> str:
             check=True,
         )
         if mp3_path.stat().st_size > 14 * 1024 * 1024:
-            _log("Audio MP3 > 14MB; skipping inline audio proofread and falling back to text.")
             return ""
         audio_bytes = mp3_path.read_bytes()
         model_name = os.environ.get("GEMINI_VISION_MODEL", "gemini-2.5-flash")
@@ -508,7 +477,7 @@ def _audio_call(prompt: str, video_path: Path, ffmpeg_bin: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Hashing / Caching / Output Naming
+# Hashing / Caching / Naming
 # ---------------------------------------------------------------------------
 def _fast_file_hash(path: Path) -> str:
     size = path.stat().st_size
@@ -549,7 +518,7 @@ def _next_output_path(video: Path, suffix: str = "_STUDIO") -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Video Probe & Preprocessing
+# Probe & Preprocessing
 # ---------------------------------------------------------------------------
 def _probe_video_meta(video: Path, ffprobe_bin: str) -> dict[str, Any]:
     out = subprocess.check_output(
@@ -581,10 +550,7 @@ def _probe_video_meta(video: Path, ffprobe_bin: str) -> dict[str, Any]:
 
     color_transfer = str(st.get("color_transfer") or "")
     color_primaries = str(st.get("color_primaries") or "")
-    is_hdr = (
-        color_transfer.lower() in {"smpte2084", "arib-std-b67"}
-        or color_primaries.lower() == "bt2020"
-    )
+    is_hdr = color_transfer.lower() in {"smpte2084", "arib-std-b67"} or color_primaries.lower() == "bt2020"
     fps_raw = str(st.get("r_frame_rate") or "30/1")
     try:
         num, den = fps_raw.split("/")
@@ -593,14 +559,9 @@ def _probe_video_meta(video: Path, ffprobe_bin: str) -> dict[str, Any]:
         src_fps = 30.0
 
     return {
-        "duration": round(dur, 3),
-        "width": w,
-        "height": h,
-        "src_fps": src_fps,
-        "pix_fmt": str(st.get("pix_fmt") or ""),
-        "codec": str(st.get("codec_name") or ""),
-        "is_hdr": is_hdr,
-        "has_audio": bool(a_streams),
+        "duration": round(dur, 3), "width": w, "height": h, "src_fps": src_fps,
+        "pix_fmt": str(st.get("pix_fmt") or ""), "codec": str(st.get("codec_name") or ""),
+        "is_hdr": is_hdr, "has_audio": bool(a_streams),
     }
 
 
@@ -619,9 +580,7 @@ def _build_vf_chain(meta: dict[str, Any], target_fps: int, hw: HardwareProfile) 
         )
     if os.environ.get("STUDIO_COLOR_GRADE", "studio_v2").strip().lower() != "none":
         parts.append("colorbalance=rs=-0.04:gs=-0.01:bs=0.055,eq=contrast=1.04:saturation=0.93")
-    parts.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
-    parts.append(f"fps={target_fps}")
-    parts.append("format=yuv420p")
+    parts += ["scale=trunc(iw/2)*2:trunc(ih/2)*2", f"fps={target_fps}", "format=yuv420p"]
     return ",".join(parts)
 
 
@@ -633,22 +592,14 @@ def _encode_with_fallback(cmd_builder, hw: HardwareProfile) -> bool:
         _log(f"{hw.video_encoder} failed; falling back to libx264...")
         cpu_hw = HardwareProfile(**{**asdict(hw), "video_encoder": "libx264"})
         res2 = subprocess.run(cmd_builder(cpu_hw), capture_output=True, text=True)
-        if res2.returncode == 0:
-            return True
-        _log(f"FFmpeg stderr: {res2.stderr[-600:]}")
-        return False
-    _log(f"FFmpeg stderr: {res.stderr[-600:]}")
+        return res2.returncode == 0
+    _log(f"FFmpeg stderr: {res.stderr[-500:]}")
     return False
 
 
 def _preprocess_video(
-    src: Path,
-    dst: Path,
-    meta: dict[str, Any],
-    hw: HardwareProfile,
-    target_fps: int = 30,
-    enhance_audio: bool = True,
-    trim_silence: bool = True,
+    src: Path, dst: Path, meta: dict[str, Any], hw: HardwareProfile,
+    target_fps: int = 30, enhance_audio: bool = True, trim_silence: bool = True,
 ) -> None:
     af_clean = "highpass=f=80,afftdn=nf=-25,acompressor=threshold=-18dB:ratio=2.5:attack=15:release=180"
     af_master = f"{af_clean},loudnorm=I=-14:TP=-1.5:LRA=11"
@@ -664,12 +615,11 @@ def _preprocess_video(
         )
         starts = [float(x) for x in re.findall(r"silence_start:\s*([0-9.]+)", probe.stderr)]
         ends = [float(x) for x in re.findall(r"silence_end:\s*([0-9.]+)", probe.stderr)]
-        silences = []
-        for idx, s in enumerate(starts):
-            e = ends[idx] if idx < len(ends) else duration
-            if e - s >= 0.65:
-                silences.append((max(0.0, s + 0.14), min(duration, e - 0.14)))
-
+        silences = [
+            (max(0.0, s + 0.14), min(duration, (ends[i] if i < len(ends) else duration) - 0.14))
+            for i, s in enumerate(starts)
+            if (ends[i] if i < len(ends) else duration) - s >= 0.65
+        ]
         keep, cursor = [], 0.0
         for s, e in silences:
             if s > cursor + 0.12:
@@ -679,69 +629,43 @@ def _preprocess_video(
             keep.append((cursor, duration))
 
         kept_total = sum(e - s for s, e in keep)
-        if keep and kept_total >= 1.5 and kept_total < duration - 0.5:
+        if keep and 1.5 <= kept_total < duration - 0.5:
             _log(f"Trimming {len(silences)} silence segment(s) ({duration:.1f}s -> ~{kept_total:.1f}s)...")
             seg_dir = Path(tempfile.mkdtemp(prefix="nova_segs_"))
             try:
                 seg_files = []
                 for i, (s, e) in enumerate(keep):
                     seg_out = seg_dir / f"seg_{i:04d}.mp4"
-                    pre_seek = max(0.0, s - 1.5)
-                    post_seek = s - pre_seek
-                    seg_dur = e - s
-
-                    def _cmd(h: HardwareProfile, _seg=seg_out, _pre=pre_seek, _post=post_seek, _d=seg_dur):
+                    pre = max(0.0, s - 1.5)
+                    def _cmd(h: HardwareProfile, _seg=seg_out, _pre=pre, _post=s - pre, _d=e - s):
                         return [
-                            h.ffmpeg_bin, "-y", "-v", "error",
-                            "-ss", f"{_pre:.3f}", "-i", str(src),
-                            "-ss", f"{_post:.3f}", "-t", f"{_d:.3f}",
-                            "-vf", vf,
-                            "-af", "aresample=async=1:first_pts=0",
-                            *_video_encode_args(h, crf=18),
-                            "-g", str(target_fps),
-                            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-                            "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k",
-                            str(_seg),
+                            h.ffmpeg_bin, "-y", "-v", "error", "-ss", f"{_pre:.3f}", "-i", str(src),
+                            "-ss", f"{_post:.3f}", "-t", f"{_d:.3f}", "-vf", vf,
+                            "-af", "aresample=async=1:first_pts=0", *_video_encode_args(h, crf=18),
+                            "-g", str(target_fps), "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+                            "-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k", str(_seg),
                         ]
-
                     if not _encode_with_fallback(_cmd, hw) or not seg_out.exists():
-                        raise RuntimeError(f"Failed encoding segment {i}")
+                        raise RuntimeError(f"Segment {i} failed")
                     seg_files.append(seg_out)
-
                 list_file = seg_dir / "concat.txt"
-                list_lines = [f"file '{p.as_posix().replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in seg_files]
-                list_file.write_text("\n".join(list_lines), encoding="utf-8")
-
-                concat_cmd = [
-                    hw.ffmpeg_bin, "-y", "-v", "error",
-                    "-f", "concat", "-safe", "0", "-i", str(list_file),
-                    "-c:v", "copy",
-                ]
-                if enhance_audio:
-                    concat_cmd += ["-af", af_master, "-c:a", "aac", "-b:a", "192k"]
-                else:
-                    concat_cmd += ["-c:a", "copy"]
+                list_file.write_text("\n".join(f"file '{p.as_posix()}'" for p in seg_files), encoding="utf-8")
+                concat_cmd = [hw.ffmpeg_bin, "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(list_file), "-c:v", "copy"]
+                concat_cmd += (["-af", af_master, "-c:a", "aac", "-b:a", "192k"] if enhance_audio else ["-c:a", "copy"])
                 concat_cmd += ["-movflags", "+faststart", str(tmp_dst)]
-
                 res = subprocess.run(concat_cmd, capture_output=True, text=True)
                 if res.returncode == 0 and tmp_dst.exists():
                     shutil.move(str(tmp_dst), str(dst))
                     return
-                _log(f"Silence concat failed; falling back to single-pass: {res.stderr[-300:]}")
             except Exception as e:
-                _log(f"Silence trimming skipped ({e}); using full clip.")
+                _log(f"Silence trimming skipped ({e}).")
             finally:
                 shutil.rmtree(seg_dir, ignore_errors=True)
                 tmp_dst.unlink(missing_ok=True)
 
-    _log(
-        f"Preprocessing clip ({'HDR->SDR + ' if meta.get('is_hdr') else ''}"
-        f"{'audio master' if (enhance_audio and has_audio) else 'CFR normalize'}) via {hw.video_encoder}..."
-    )
-
+    _log(f"Preprocessing clip via {hw.video_encoder}...")
     def _single_cmd(h: HardwareProfile):
-        c = [h.ffmpeg_bin, "-y", "-v", "error", "-i", str(src), "-vf", vf]
-        c += _video_encode_args(h, crf=18)
+        c = [h.ffmpeg_bin, "-y", "-v", "error", "-i", str(src), "-vf", vf] + _video_encode_args(h, crf=18)
         c += ["-g", str(target_fps), "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
         if has_audio:
             if enhance_audio:
@@ -749,28 +673,20 @@ def _preprocess_video(
             c += ["-ar", "48000", "-ac", "2", "-c:a", "aac", "-b:a", "192k"]
         else:
             c += ["-an"]
-        c += ["-movflags", "+faststart", str(tmp_dst)]
-        return c
-
+        return c + ["-movflags", "+faststart", str(tmp_dst)]
     if _encode_with_fallback(_single_cmd, hw) and tmp_dst.exists():
         shutil.move(str(tmp_dst), str(dst))
-        return
-    tmp_dst.unlink(missing_ok=True)
-    if src.resolve() != dst.resolve():
+    elif src.resolve() != dst.resolve():
         shutil.copy2(src, dst)
 
 
 # ---------------------------------------------------------------------------
-# Local Multi-Frame & Per-Scene Dynamic Face Tracking
+# Dynamic Face Tracking
 # ---------------------------------------------------------------------------
 def _norm_percent(val: float, default: float) -> float:
     if val <= 0:
         return default
-    if val <= 1.0:
-        return val * 100.0
-    if val > 100.0:
-        return val / 10.0
-    return val
+    return val * 100.0 if val <= 1.0 else (val / 10.0 if val > 100.0 else val)
 
 
 def _sample_faces_at_times(video: Path, timestamps: list[float]) -> tuple[list[tuple[float, float]], str]:
@@ -778,28 +694,21 @@ def _sample_faces_at_times(video: Path, timestamps: list[float]) -> tuple[list[t
         import cv2
     except Exception:
         return [], ""
-
     cap = cv2.VideoCapture(str(video))
     pts: list[tuple[float, float]] = []
-    engine = "OpenCV-Haar"
-    mp_detector = None
-    haar = None
+    engine, mp_detector, haar = "OpenCV-Haar", None, None
     try:
         try:
             import mediapipe as mp
             if hasattr(mp, "solutions") and hasattr(mp.solutions, "face_detection"):
-                mp_detector = mp.solutions.face_detection.FaceDetection(
-                    model_selection=1, min_detection_confidence=0.45
-                )
+                mp_detector = mp.solutions.face_detection.FaceDetection(model_selection=1, min_detection_confidence=0.45)
                 engine = "MediaPipe"
         except Exception:
             mp_detector = None
-
         if mp_detector is None:
             xml = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
             if xml.exists():
                 haar = cv2.CascadeClassifier(str(xml))
-
         for t in timestamps:
             cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t) * 1000.0)
             ok, frame = cap.read()
@@ -807,19 +716,13 @@ def _sample_faces_at_times(video: Path, timestamps: list[float]) -> tuple[list[t
                 continue
             ih, iw = frame.shape[:2]
             if mp_detector is not None:
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                res = mp_detector.process(rgb)
+                res = mp_detector.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                 if res.detections:
-                    best = max(
-                        res.detections,
-                        key=lambda d: d.location_data.relative_bounding_box.width
-                        * d.location_data.relative_bounding_box.height,
-                    )
+                    best = max(res.detections, key=lambda d: d.location_data.relative_bounding_box.width * d.location_data.relative_bounding_box.height)
                     bb = best.location_data.relative_bounding_box
                     pts.append(((bb.xmin + bb.width * 0.5) * 100.0, (bb.ymin + bb.height * 0.38) * 100.0))
             elif haar is not None:
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                faces = haar.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(48, 48))
+                faces = haar.detectMultiScale(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), scaleFactor=1.1, minNeighbors=5, minSize=(48, 48))
                 if len(faces) > 0:
                     fx, fy, fw, fh = max(faces, key=lambda b: b[2] * b[3])
                     pts.append((((fx + fw * 0.5) / max(1, iw)) * 100.0, ((fy + fh * 0.38) / max(1, ih)) * 100.0))
@@ -834,57 +737,25 @@ def _detect_face_anchor(video: Path, duration: float, hw: HardwareProfile) -> di
     times = [max(0.2, min(max(0.2, duration - 0.2), duration * r)) for r in (0.15, 0.30, 0.50, 0.70, 0.85)]
     pts, engine = _sample_faces_at_times(video, times)
     if pts:
-        x = max(20.0, min(80.0, statistics.median(p[0] for p in pts)))
+        x = max(18.0, min(82.0, statistics.median(p[0] for p in pts)))
         y = max(18.0, min(60.0, statistics.median(p[1] for p in pts)))
         _log(f"Local face anchor ({engine}, {len(pts)}/5 frames): x={x:.1f}%, y={y:.1f}%")
         return {"x": round(x, 1), "y": round(y, 1)}
-
-    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
-        jpg = Path(tf.name)
-    try:
-        t = min(max(0.5, duration * 0.25), max(0.5, duration - 0.5))
-        subprocess.run(
-            [hw.ffmpeg_bin, "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1", "-q:v", "4", str(jpg)],
-            check=True,
-        )
-        raw = _vision_call(
-            "Look at the main speaker in this video frame and locate the center of their EYES / FACE (not chest or hands). "
-            'Return ONLY JSON with decimal fractions between 0.00 and 1.00: {"eyes_x": 0.50, "eyes_y": 0.44}.',
-            jpg,
-        )
-        m = re.search(r"\{.*?\}", raw, flags=re.S)
-        if m:
-            d = json.loads(m.group(0))
-            rx = float(d.get("eyes_x", d.get("x", 0.50)))
-            ry = float(d.get("eyes_y", d.get("y", 0.44)))
-            x = max(20.0, min(80.0, _norm_percent(rx, 50.0)))
-            y = max(18.0, min(60.0, _norm_percent(ry, 44.0)))
-            _log(f"Vision face anchor: x={x:.1f}%, y={y:.1f}%")
-            return {"x": round(x, 1), "y": round(y, 1)}
-    except Exception:
-        pass
-    finally:
-        jpg.unlink(missing_ok=True)
     return {"x": 50.0, "y": 42.0}
 
 
 def _attach_scene_face_anchors(video: Path, plan: DirectorPlan, fallback: dict[str, float]) -> None:
-    """Computes smooth per-scene face anchors so moving speakers stay centered across 16:9->9:16 cuts."""
     tracked = 0
     for sc in plan.scenes:
         if sc.layout == "full_graphic":
             sc.faceAnchor = dict(fallback)
             continue
         dur_s = max(0.4, sc.end - sc.start)
-        times = [sc.start + dur_s * r for r in (0.22, 0.50, 0.78)]
-        pts, _ = _sample_faces_at_times(video, times)
+        pts, _ = _sample_faces_at_times(video, [sc.start + dur_s * r for r in (0.22, 0.50, 0.78)])
         if pts:
-            x = max(20.0, min(80.0, statistics.median(p[0] for p in pts)))
+            x = max(18.0, min(82.0, statistics.median(p[0] for p in pts)))
             y = max(18.0, min(60.0, statistics.median(p[1] for p in pts)))
-            # Gentle blend with global anchor to prevent jitter from a single outlier
-            bx = round(0.75 * x + 0.25 * fallback["x"], 1)
-            by = round(0.75 * y + 0.25 * fallback["y"], 1)
-            sc.faceAnchor = {"x": bx, "y": by}
+            sc.faceAnchor = {"x": round(0.75 * x + 0.25 * fallback["x"], 1), "y": round(0.75 * y + 0.25 * fallback["y"], 1)}
             tracked += 1
         else:
             sc.faceAnchor = dict(fallback)
@@ -893,13 +764,80 @@ def _attach_scene_face_anchors(video: Path, plan: DirectorPlan, fallback: dict[s
 
 
 # ---------------------------------------------------------------------------
+# Word-Synced Step Alignment (makes roadmap_path, steps_flow & code light up on cue!)
+# ---------------------------------------------------------------------------
+def _tokenize_match(text: str) -> set[str]:
+    clean = re.sub(r"[^\w\s\u0600-\u06FF]", " ", (text or "").lower())
+    out = set()
+    for t in clean.split():
+        t_norm = re.sub(r"^[وفب]?(?:ال)?", "", t) if re.search(r"[\u0600-\u06FF]", t) else t
+        if t_norm in _AR_STOPWORDS:
+            continue
+        if len(t_norm) >= 3 or (t_norm.isascii() and len(t_norm) >= 2):
+            out.add(t_norm)
+    return out
+
+
+def _align_step_times_to_words(plan: DirectorPlan) -> None:
+    sync_templates = {"roadmap_path", "steps_flow", "architecture_flow", "code_terminal"}
+    synced_count = 0
+    for sc in plan.scenes:
+        if sc.template not in sync_templates:
+            continue
+        items_text: list[str] = []
+        if sc.template == "code_terminal":
+            items_text = sc.code_lines[:7] or sc.elements[:7]
+        elif sc.cards:
+            items_text = [f"{c.title} {c.subtitle} {c.badge}" for c in sc.cards[:6]]
+        else:
+            items_text = sc.elements[:6]
+
+        n = len(items_text)
+        if n < 2:
+            continue
+
+        dur_s = max(1.0, sc.end - sc.start)
+        scene_words = sc.words or []
+        raw_hits: list[float | None] = []
+        last_word_idx = 0
+
+        for txt in items_text:
+            keys = _tokenize_match(txt)
+            hit_rel: float | None = None
+            if keys and scene_words:
+                for wi in range(last_word_idx, len(scene_words)):
+                    wtoks = _tokenize_match(str(scene_words[wi].get("word", "")))
+                    if keys & wtoks:
+                        rel_t = max(0.0, min(dur_s - 0.35, float(scene_words[wi]["start"]) - sc.start))
+                        hit_rel = round(rel_t, 2)
+                        last_word_idx = wi + 1
+                        break
+            raw_hits.append(hit_rel)
+
+        # Fill unmatched slots smoothly while enforcing strictly increasing timing
+        fallback_span = max(0.8, dur_s * 0.74)
+        aligned: list[float] = []
+        for i in range(n):
+            base = round(0.0 if i == 0 else (i / n) * fallback_span, 2)
+            cand = raw_hits[i] if raw_hits[i] is not None else base
+            if i > 0:
+                cand = max(aligned[-1] + 0.35, min(dur_s - 0.25, cand))
+            else:
+                cand = min(cand, 0.45)
+            aligned.append(round(cand, 2))
+
+        sc.step_times = aligned
+        if any(h is not None for h in raw_hits):
+            synced_count += 1
+    if synced_count:
+        _log(f"Word-synced progressive step timing aligned on {synced_count} scene(s).")
+
+
+# ---------------------------------------------------------------------------
 # Transcription & Audio-First Proofreading
 # ---------------------------------------------------------------------------
-def _transcribe_words(
-    video: Path, hw: HardwareProfile, language: str = "ar", model_name: str = "auto"
-) -> list[dict[str, Any]]:
+def _transcribe_words(video: Path, hw: HardwareProfile, language: str = "ar", model_name: str = "auto") -> list[dict[str, Any]]:
     from faster_whisper import WhisperModel
-
     resolved_model = hw.default_whisper_model if model_name in ("", "auto") else model_name
 
     def _run(dev: str, ctype: str, m_name: str) -> list[dict[str, Any]]:
@@ -909,29 +847,19 @@ def _transcribe_words(
             wav_path = Path(tf.name)
         try:
             subprocess.run(
-                [
-                    hw.ffmpeg_bin, "-y", "-v", "error", "-i", str(video),
-                    "-vn", "-ac", "1", "-ar", "16000", "-acodec", "pcm_s16le", "-f", "wav", str(wav_path),
-                ],
+                [hw.ffmpeg_bin, "-y", "-v", "error", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000", "-acodec", "pcm_s16le", "-f", "wav", str(wav_path)],
                 check=True,
             )
             with wave.open(str(wav_path), "rb") as wf:
                 audio_np = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
             segs, _ = model.transcribe(
-                audio_np,
-                language=language or None,
-                word_timestamps=True,
-                vad_filter=True,
-                beam_size=5,
+                audio_np, language=language or None, word_timestamps=True, vad_filter=True, beam_size=5,
                 initial_prompt=BILINGUAL_WHISPER_PROMPT if (language or "ar").startswith("ar") else None,
             )
-            words = []
-            for seg in segs:
-                for w in (seg.words or []):
-                    txt = w.word.strip()
-                    if txt:
-                        words.append({"word": txt, "start": round(float(w.start), 2), "end": round(float(w.end), 2)})
-            return words
+            return [
+                {"word": w.word.strip(), "start": round(float(w.start), 2), "end": round(float(w.end), 2)}
+                for seg in segs for w in (seg.words or []) if w.word.strip()
+            ]
         finally:
             wav_path.unlink(missing_ok=True)
 
@@ -944,54 +872,35 @@ def _transcribe_words(
         raise
 
 
-def _proofread_words(
-    words: list[dict[str, Any]],
-    duration: float,
-    video_path: Path | None,
-    hw: HardwareProfile,
-) -> tuple[list[dict[str, Any]], str]:
+def _proofread_words(words: list[dict[str, Any]], duration: float, video_path: Path | None, hw: HardwareProfile) -> tuple[list[dict[str, Any]], str]:
     if not words:
         return words, ""
     raw_sentence = " ".join(w["word"] for w in words)
     prompt = f"""أنت مدقق لغوي محترف للعامية المصرية والمصطلحات التقنية.
-مهمتك تبدأ **بالاستماع الفعلي للصوت المرفق أولاً** قبل النظر لتهجئة Whisper، لأن Whisper يخطئ كثيراً في العامية المصرية (قد يسمع "أقل" كـ"أعلى" أو يشوّه العبارات السريعة).
+استمع للصوت المرفق أولاً قبل الاعتماد على تهجئة Whisper، وصحّح أي تشويه في العامية المصرية (مثل الكلمات المتضادة أو الغريبة).
 
-التفريغ المبدئي من Whisper (للتوقيت فقط — لا تثق به ضد ما تسمعه!):
+التفريغ المبدئي للتوقيت:
 {json.dumps(words, ensure_ascii=False)}
 
 النص المبدئي: "{raw_sentence}"
 
-أخرج JSON Object واحد فقط بالترتيب التالي:
+أخرج JSON Object واحد فقط:
 {{
-  "heard_transcript": "اكتب النص الحرفي الكامل لما تسمعه فعلاً في الصوت من أول ثانية حتى آخر ثانية (لا تحذف آخر جملة أبداً، واكتب المصطلحات الإنجليزية بحروف إنجليزية بدون ال/الـ قبلها، وتأكد من الكلمات المتضادة مثل أقل مقابل أعلى وسريع مقابل بطيء وأحسن مقابل عشان)",
-  "words": [نفس عناصر المصفوفة مع تصحيح حقل word لكل عنصر بناءً على heard_transcript وحفظ start/end قدر الإمكان]
-}}
+  "heard_transcript": "النص الحرفي الكامل لما تسمعه فعلاً، مع المصطلحات الإنجليزية بحروف إنجليزية بدون ال/الـ قبلها.",
+  "words": [نفس العناصر مع تصحيح حقل word وحفظ start/end]
+}}"""
 
-قواعد مهمة:
-- لا تمسح كلمات حقيقية مسموعة في آخر الفيديو وتجعلها "" (حتى لو كان Whisper قد شوّه تهجئتها).
-- ممنوع كتابة "ال" أو "الـ" قبل أي كلمة إنجليزية (مثلاً "Quality" وليس "الquality").
-- **فحص المعنى المنطقي:** إذا نتجت عبارة عامية غريبة أو بلا معنى (بسبب تشويه Whisper)، أعد الاستماع للجملة في الصوت واكتب التعبير المصري الصحيح الواضح في السياق."""
-
-    raw = (
-        _audio_call(
-            "استمع جيداً للتسجيل الصوتي المرفق من بدايته حتى آخر ثانية ونفّذ التعليمات التالية بدقة:\n\n" + prompt,
-            video_path,
-            hw.ffmpeg_bin,
-        )
-        if video_path
-        else ""
-    )
+    raw = _audio_call("استمع جيداً للتسجيل الصوتي المرفق من بدايته حتى نهايته ونفّذ التعليمات:\n\n" + prompt, video_path, hw.ffmpeg_bin) if video_path else ""
     if raw:
         _log("Audio-first Arabic/English proofreading complete.")
     else:
         try:
             raw, _ = _llm_text_call(prompt, temperature=0.05, json_mode=True)
         except Exception as e:
-            _log(f"Proofread skipped ({e}); using raw transcript.")
+            _log(f"Proofread skipped ({e}).")
             return words, raw_sentence
 
-    heard_text = ""
-    fixed: Any = None
+    heard_text, fixed = "", None
     m_obj = re.search(r"\{.*\}", raw, flags=re.S)
     if m_obj:
         try:
@@ -1002,28 +911,18 @@ def _proofread_words(
         except Exception:
             fixed = None
 
-    if not isinstance(fixed, list):
-        m_arr = re.search(r"\[.*\]", raw, flags=re.S)
-        if m_arr:
-            try:
-                fixed = json.loads(m_arr.group(0))
-            except Exception:
-                fixed = None
-
     if not isinstance(fixed, list) or not fixed:
         return words, heard_text or raw_sentence
 
     try:
-        expanded: list[dict[str, Any]] = []
         if len(fixed) == len(words):
             pairs = list(zip(words, fixed))
         elif abs(len(fixed) - len(words)) <= max(3, int(len(words) * 0.25)):
-            pairs = [(item, item) for item in fixed if isinstance(item, dict) and "start" in item and "end" in item]
-            if not pairs:
-                return words, heard_text or raw_sentence
+            pairs = [(it, it) for it in fixed if isinstance(it, dict) and "start" in it and "end" in it]
         else:
             return words, heard_text or raw_sentence
 
+        expanded: list[dict[str, Any]] = []
         for orig, item in pairs:
             txt_w = _clean_mixed_phrase(str(item.get("word", "")))
             if not txt_w:
@@ -1031,13 +930,9 @@ def _proofread_words(
             parts = txt_w.split()
             s = max(0.0, min(duration, float(orig["start"])))
             e = max(s + 0.08, min(duration, float(orig["end"])))
-            if len(parts) == 1:
-                expanded.append({"word": parts[0], "start": round(s, 2), "end": round(e, 2)})
-            else:
-                step = (e - s) / len(parts)
-                for idx, part in enumerate(parts):
-                    expanded.append({"word": part, "start": round(s + idx * step, 2), "end": round(s + (idx + 1) * step, 2)})
-
+            step = (e - s) / len(parts)
+            for idx, part in enumerate(parts):
+                expanded.append({"word": part, "start": round(s + idx * step, 2), "end": round(s + (idx + 1) * step, 2)})
         if not expanded or len(expanded) < max(3, int(len(words) * 0.7)):
             return words, heard_text or raw_sentence
         return expanded, heard_text or " ".join(w["word"] for w in expanded)
@@ -1046,12 +941,13 @@ def _proofread_words(
 
 
 # ---------------------------------------------------------------------------
-# Director Planning & Pydantic Normalization (7 Deterministic Templates)
+# Dynamic Director (9 templates + 5 layouts incl. Omar Maher side_card/roadmap_path)
 # ---------------------------------------------------------------------------
 _VALID_TEMPLATES = {
     "compare", "status_focus", "steps_flow", "concept_grid",
-    "code_terminal", "architecture_flow", "stat_hero", "image_showcase",
+    "code_terminal", "architecture_flow", "stat_hero", "image_showcase", "roadmap_path",
 }
+_VALID_LAYOUTS = {"full", "pip", "split", "full_graphic", "side_card"}
 
 
 def _sanitize_tone(val: Any) -> str:
@@ -1060,10 +956,8 @@ def _sanitize_tone(val: Any) -> str:
 
 
 def _normalize_plan(
-    raw_dict: dict[str, Any],
-    words: list[dict[str, Any]],
-    duration: float,
-    brand_cfg: dict[str, Any],
+    raw_dict: dict[str, Any], words: list[dict[str, Any]], duration: float,
+    brand_cfg: dict[str, Any], aspect: str, ambient_override: str,
     available_assets: list[str] | None = None,
 ) -> DirectorPlan:
     pal_raw = dict(raw_dict.get("palette") if isinstance(raw_dict.get("palette"), dict) else {})
@@ -1074,18 +968,29 @@ def _normalize_plan(
     except Exception:
         palette = PaletteModel()
 
+    amb = ambient_override if ambient_override in {"grid", "dots", "orbs", "mesh"} else str(raw_dict.get("ambient_style", "grid")).strip().lower()
+    if amb not in {"grid", "dots", "orbs", "mesh"}:
+        amb = "grid"
+
     keywords = [_clean_mixed_phrase(str(k)) for k in (raw_dict.get("keywords") or []) if str(k).strip()][:8]
+    valid_assets = set(available_assets or [])
 
     cleaned: list[SceneModel] = []
     for idx, sc in enumerate(raw_dict.get("scenes") or []):
         if not isinstance(sc, dict):
             continue
         layout = str(sc.get("layout", "full")).strip()
-        if layout not in {"full", "pip", "split", "full_graphic"}:
-            layout = "pip"
+        if layout not in _VALID_LAYOUTS:
+            layout = "side_card" if aspect == "16:9" else "pip"
         template = str(sc.get("template", "concept_grid")).strip()
         if template not in _VALID_TEMPLATES:
             template = "concept_grid"
+        card_side = str(sc.get("card_side", "auto")).strip().lower()
+        if card_side not in {"auto", "left", "right"}:
+            card_side = "auto"
+        accent = str(sc.get("scene_accent", "") or "").strip()
+        if not re.match(r"^#[0-9a-fA-F]{6}$", accent):
+            accent = ""
         zoom = str(sc.get("zoom", "none")).strip()
         if zoom not in {"in", "out", "none"}:
             zoom = "none"
@@ -1096,7 +1001,7 @@ def _normalize_plan(
             continue
 
         norm_cards: list[CardModel] = []
-        for c in (sc.get("cards") or [])[:4]:
+        for c in (sc.get("cards") or [])[:6]:
             if not isinstance(c, dict):
                 continue
             try:
@@ -1113,14 +1018,11 @@ def _normalize_plan(
                     level=max(0.05, min(1.0, lvl)),
                 )
             )
-
         try:
             g_lvl = float(sc.get("gauge_level", 0.5))
         except Exception:
             g_lvl = 0.5
-
         code_lines = [str(ln).rstrip() for ln in (sc.get("code_lines") or []) if str(ln).strip()][:7]
-        valid_assets = set(available_assets or [])
         img_rel = str(sc.get("image", "") or "").strip()
         if img_rel and img_rel not in valid_assets and not (PUBLIC_DIR / img_rel).exists():
             img_rel = ""
@@ -1130,16 +1032,18 @@ def _normalize_plan(
         cleaned.append(
             SceneModel(
                 id=f"s{idx + 1}",
-                layout=layout,      # type: ignore[arg-type]
-                template=template,  # type: ignore[arg-type]
-                zoom=zoom,          # type: ignore[arg-type]
-                start=round(s, 2),
-                end=round(e, 2),
+                layout=layout,          # type: ignore[arg-type]
+                template=template,      # type: ignore[arg-type]
+                card_side=card_side,    # type: ignore[arg-type]
+                scene_accent=accent,
+                progress_badge=_clean_mixed_phrase(str(sc.get("progress_badge", "")))[:20],
+                zoom=zoom,              # type: ignore[arg-type]
+                start=round(s, 2), end=round(e, 2),
                 title=_clean_mixed_phrase(str(sc.get("title", ""))),
                 subtitle=_clean_mixed_phrase(str(sc.get("subtitle", ""))),
                 icon=str(sc.get("icon", "layer") or "layer").strip().lower(),
                 tone=_sanitize_tone(sc.get("tone")),  # type: ignore[arg-type]
-                gauge_label=_clean_mixed_phrase(str(sc.get("gauge_label", "")))[:12],
+                gauge_label=_clean_mixed_phrase(str(sc.get("gauge_label", "")))[:10],
                 gauge_caption=_clean_mixed_phrase(str(sc.get("gauge_caption", "")))[:14],
                 gauge_level=max(0.05, min(1.0, g_lvl)),
                 stat_value=_clean_mixed_phrase(str(sc.get("stat_value", "")))[:12],
@@ -1148,7 +1052,7 @@ def _normalize_plan(
                 image=img_rel,
                 cards=norm_cards,
                 visual_concept=str(sc.get("visual_concept", "")).strip(),
-                elements=[_clean_mixed_phrase(str(x)) for x in (sc.get("elements") or []) if str(x).strip()][:4],
+                elements=[_clean_mixed_phrase(str(x)) for x in (sc.get("elements") or []) if str(x).strip()][:6],
                 footer_note=_clean_mixed_phrase(str(sc.get("footer_note", ""))),
             )
         )
@@ -1158,8 +1062,7 @@ def _normalize_plan(
 
     cleaned.sort(key=lambda s: s.start)
     cleaned[0].start = 0.0
-
-    min_dur = 1.8 if duration >= 4.0 else 0.8
+    min_dur = 2.0 if duration >= 4.0 else 0.8
     merged: list[SceneModel] = []
     for sc in cleaned:
         if not merged:
@@ -1169,116 +1072,95 @@ def _normalize_plan(
         sc.start = prev.end
         if sc.end - sc.start < min_dur and duration > min_dur * 2:
             prev.end = round(min(duration, max(prev.end, sc.end)), 2)
-        else:
-            if sc.end <= sc.start + 0.4:
-                continue
+        elif sc.end > sc.start + 0.4:
             merged.append(sc)
-
     merged[-1].end = round(duration, 2)
 
-    # Guard 1: Keep speaker visible on opening hook
     if len(merged) >= 2 and merged[0].layout == "full_graphic":
-        has_content = bool(merged[0].title or merged[0].cards or merged[0].elements or merged[0].code_lines)
-        merged[0].layout = "pip" if has_content else "full"
-        if merged[0].layout == "full":
-            merged[0].zoom = "in"
+        merged[0].layout = "side_card" if aspect == "16:9" else "pip"
 
-    # Guard 2: Prevent consecutive full_graphic scenes
-    if len(merged) >= 3:
-        for i in range(1, len(merged)):
-            if merged[i].layout == "full_graphic" and merged[i - 1].layout == "full_graphic":
-                merged[i].layout = "split"
-
-    # Guard 3: Ensure layout variety on clips >= 10s
-    if duration >= 10.0 and len(merged) >= 3:
-        for i in range(1, len(merged)):
-            sc = merged[i]
-            has_content = bool(sc.title or sc.cards or sc.elements or sc.gauge_label or sc.code_lines or sc.stat_value or sc.image)
-            if sc.layout == "full" and has_content and merged[i - 1].layout == "full":
-                sc.layout = "split" if len(sc.cards) >= 2 else "pip"
-        vis = [s for s in merged if s.layout != "full"]
-        if len(vis) == 1:
-            for sc in merged[1:]:
-                if sc.layout == "full" and (sc.title or sc.cards or sc.elements or sc.gauge_label):
-                    sc.layout = "split" if vis[0].layout != "split" else "pip"
-                    break
-        elif len(vis) >= 2 and len({s.layout for s in vis}) == 1:
-            vis[-1].layout = "full_graphic" if vis[0].layout != "full_graphic" else "split"
+    for i in range(1, len(merged)):
+        if merged[i].layout == "full_graphic" and merged[i - 1].layout == "full_graphic":
+            merged[i].layout = "side_card" if aspect == "16:9" else "split"
 
     for i, sc in enumerate(merged):
         sc.id = f"s{i + 1}"
         sc.words = [w for w in words if w["start"] >= sc.start - 0.1 and w["start"] < sc.end + 0.05]
 
-    return DirectorPlan(palette=palette, keywords=keywords, scenes=merged)
+    return DirectorPlan(palette=palette, ambient_style=amb, keywords=keywords, scenes=merged)  # type: ignore[arg-type]
 
 
 def _direct_bespoke_plan(
-    words: list[dict[str, Any]],
-    duration: float,
-    style_note: str = "",
-    heard_transcript: str = "",
-    brand_cfg: dict[str, Any] | None = None,
-    available_assets: list[str] | None = None,
+    words: list[dict[str, Any]], duration: float, aspect: str = "9:16",
+    style_note: str = "", heard_transcript: str = "", brand_cfg: dict[str, Any] | None = None,
+    ambient_override: str = "auto", available_assets: list[str] | None = None,
 ) -> DirectorPlan:
     brand_cfg = brand_cfg or {}
-    combined_style = " | ".join(
-        x for x in (str(brand_cfg.get("style_note", "")).strip(), style_note.strip()) if x
-    )
+    combined_style = " | ".join(x for x in (str(brand_cfg.get("style_note", "")).strip(), style_note.strip()) if x)
     transcript_timed = " ".join(f"[{w['start']}s]{w['word']}" for w in words)
     source_truth = heard_transcript.strip() or " ".join(w["word"] for w in words)
     assets_list = available_assets or []
     assets_prompt = (
-        f"\n   - `image_showcase`: لعرض صورة أو سكرينشوت حقيقية في حقل `image` من القائمة المتاحة فقط: {json.dumps(assets_list, ensure_ascii=False)} (استخدم كل صورة في المشهد الأنسب لها)."
-        if assets_list
-        else ""
+        f"\n   - `image_showcase`: لعرض صورة حقيقية من القائمة المتاحة فقط: {json.dumps(assets_list, ensure_ascii=False)}."
+        if assets_list else ""
+    )
+    layout_guidance = (
+        "فيديو عرضي 16:9 (أسلوب Omar Maher / YouTube Studio): اعتمد أساساً على التبديل الديناميكي بين `side_card` (كارت زجاجي عائم جنب المتحدث — المفضل للشرح!) و`full` (للهوك والختام) و`full_graphic` (للخرائط الكاملة)."
+        if aspect == "16:9"
+        else "فيديو رأسي 9:16 (Reels/Shorts): نوّع بين `full`, `pip`, `split`, `side_card`, `full_graphic` (ممنوع `full_graphic` في `s1` وممنوع مشهدين `full_graphic` متتاليين)."
     )
 
-    prompt = f"""أنت Creative Director عالمي لإنتاج فيديوهات Reels تعليمية تقنية بأسلوب Vox و Ali Abdaal و Fireship.
-مدة الفيديو: {duration:.2f} ثانية.
-ملاحظة المستخدم: {combined_style or 'تصميم استوديو عالي التباين، منظم، متماثل بصرياً، وتنوّع ديناميكي حقيقي بين full و pip و split و full_graphic'}
+    prompt = f"""أنت Creative Director عالمي لإنتاج فيديوهات تقنية ديناميكية بأسلوب Omar Maher و Vox و Fireship.
+المقاس المستهدف: {aspect} | مدة الفيديو: {duration:.2f} ثانية.
+توجيه الإخراج للمقاس: {layout_guidance}
+ملاحظة المستخدم: {combined_style or 'تصميم استوديو ديناميكي مظلم عالي التباين مع تنوع بصري وحركة حية متزامنة مع الكلام'}
 
-النص الصوتي المسموع حرفياً (المرجع الأساسي الأول للمعنى والكلمات):
+النص الصوتي المسموع حرفياً:
 "{source_truth}"
 
 التوقيتات التقريبية لكل كلمة:
-{transcript_timed[:6500]}
+{transcript_timed[:7000]}
 
-قواعد حاسمة جداً:
-1. **إخراج حيّ وممتع:**
-   - **المشهد الأول (`s1`):** يجب أن يظهر المتحدث (`full` مع `zoom: "in"` أو `pip`) — **ممنوع `full_graphic` في `s1`**.
-   - **تنوّع إلزامي:** لأي فيديو ≥ 10 ثوانٍ، استخدم على الأقل نوعين أو 3 أنواع مختلفة من (`pip`, `split`, `full_graphic`)، وممنوع مشهدين `full_graphic` متتاليين.
-2. **الدقة الدلالية واللغوية:** التزم بالمعنى الحرفي للصوت ولا تعكسه أبداً (لو الكلام عن "كواليتي أقل" أو "بطيء" استخدم `tone: "negative"` أو `"warning"` و`gauge_label: "LOW"`). استخدم عربية سليمة ولا تلصق "ال" أو "الـ" قبل الإنجليزي.
-3. **ممنوع اختلاق أي أرقام أو نسب أو سرعات** غير مذكورة حرفياً في الكلام.
-   - **الإيجاز والعناوين الذكية:** اجعل كل نقطة في `elements` و`footer_note` قصيرة ومباشرة (3 إلى 7 كلمات كحد أقصى — لا تنسخ جملة طويلة كاملة)، واستخدم عناوين محددة بالموضوع (مثل "VM مقابل الكونتينر" لا "المقارنة الأولى").
-4. **اختر `template` الأنسب من الـ 7 قوالب التالية لكل مشهد غير `full`:**
-   - `compare`: مقارنة حالتين (`cards` فيها عنصران متماثلان مع title, subtitle, badge, icon, tone, level).
-   - `architecture_flow`: مخطط معماري أو مسار بيانات (مثل Client -> API -> Server -> DB) مع 2–4 عُقد في `cards` (title, subtitle, badge مثل HTTPS/SQL/Kernel, icon, tone).
-   - `code_terminal`: عند ذكر أمر Terminal أو كود أو Config حقيقي (`code_lines`: 2–6 أسطر قصيرة واضحة، `subtitle`: اسم الملف أو bash).
-   - `stat_hero`: عند ذكر **رقم حقيقي صريح** في الصوت فقط (`stat_value` مثل "99.9%" أو "3x"، `stat_unit`، `elements`).
-   - `status_focus`: التركيز على حالة أو فكرة (`gauge_label` كلمة إنجليزية قصيرة جداً 3 إلى 5 حروف فقط مثل CORE أو HIGH أو FAST أو DEEP، `gauge_caption` كلمة أو كلمتان قصيرتان فقط، `gauge_level`, `elements`, `footer_note`).
-   - `steps_flow`: خطوات متسلسلة (2–4 عناصر داخل `cards`).
-   - `concept_grid`: شبكة مفاهيم (2–4 عناصر داخل `cards`).{assets_prompt}
-5. **الإيقاع:** كل مشهد بين 2.5 و6.5 ثوانٍ. الأيقونات المسموحة: `wifi|video|zap|cloud|shield|db|net|code|chart|layer|server`.
+قواعد صارمة:
+1. استخدم على الأقل 3 قوالب مختلفة؛ وإذا وُجدت فكرة فيها **سلسلة مراحل أو نقاط مترابطة (3 إلى 6 عناصر)** استخدم **`roadmap_path`** ليرسم مساراً متعرجاً مضيئاً ينوّر خطوة بخطوة مع الكلام!
+2. ممنوع اختلاق أرقام أو عكس المعنى، وممنوع لصق "ال" أو "لل" قبل الكلمات الإنجليزية.
+3. اجعل العناوين محددة وذكية (2–4 كلمات) وكل نقطة في `elements` أو `footer_note` قصيرة (3–7 كلمات).
+4. يمكنك تمرير `scene_accent` (Hex مثل "#38bdf8" أو "#34d399" أو "#a78bfa" أو "#fbbf24") للتنويع اللوني الهادئ بين المشاهد.
+5. اختر `template` الأنسب لكل مشهد غير `full`:
+   - **`roadmap_path`**: مسار مضيء من 3 إلى 6 مراحل مترابطة داخل `cards` (`title`, `subtitle` قصير جداً, `icon`, `tone`) مع `progress_badge` مثل "4 مراحل" أو "خطوة بخطوة".
+   - `compare`: مقارنة حالتين متماثلتين (`cards` عنصران).
+   - `architecture_flow`: مخطط معماري رأسي بأسهم بيانات متحركة (2–4 عُقد).
+   - `code_terminal`: أوامر Terminal أو كود حقيقي (`code_lines`).
+   - `stat_hero`: رقم حقيقي مذكور صراحةً في الكلام فقط (`stat_value`, `stat_unit`).
+   - `status_focus`: مؤشر دائري (`gauge_label` 3–5 حروف إنجليزية مثل CORE/DEEP/HIGH/FAST، `gauge_caption` كلمة أو كلمتان).
+   - `steps_flow`: خطوات مرقّمة متسلسلة (2–4 عناصر).
+   - `concept_grid`: شبكة مفاهيم (2–4 عناصر).{assets_prompt}
+6. الأيقونات المسموحة: `wifi|video|zap|cloud|shield|db|net|code|chart|layer|server`.
+7. الإيقاع: كل مشهد بين 3.0 و8.5 ثوانٍ (مشاهد `roadmap_path` تاخد 5 إلى 12 ثانية عشان كل مرحلة تنوّر براحتها وقت الشرح).
 
-أخرج JSON Object واحد فقط بالشكل التالي:
+أخرج JSON Object واحد فقط:
 {{
-  "palette": {{"bg": "...", "bgFlat": "#...", "cardBg": "rgba(...,0.94)", "cardBorder": "...", "subBg": "...", "text": "#...", "muted": "#...", "accent": "#...", "accent2": "#...", "accentSoft": "rgba(...,0.16)", "isDark": true}},
+  "ambient_style": "grid|dots|orbs|mesh",
+  "palette": {{"bg": "...", "bgFlat": "#070b14", "cardBg": "rgba(15,23,42,0.92)", "cardBorder": "rgba(148,163,184,0.25)", "subBg": "rgba(30,41,59,0.90)", "text": "#f8fafc", "muted": "#94a3b8", "accent": "#38bdf8", "accent2": "#34d399", "accentSoft": "rgba(56,189,248,0.16)", "isDark": true}},
   "keywords": ["..."],
   "scenes": [
     {{
       "id": "s1",
-      "layout": "full|pip|split|full_graphic",
-      "template": "compare|status_focus|steps_flow|concept_grid|code_terminal|architecture_flow|stat_hero|image_showcase",
+      "layout": "full|pip|split|full_graphic|side_card",
+      "template": "roadmap_path|compare|status_focus|steps_flow|concept_grid|code_terminal|architecture_flow|stat_hero|image_showcase",
+      "card_side": "auto|left|right",
+      "scene_accent": "#38bdf8",
+      "progress_badge": "5 مراحل",
       "zoom": "in|out|none",
       "start": 0.0,
-      "end": 3.5,
-      "title": "عنوان محدد 2-4 كلمات",
+      "end": 5.0,
+      "title": "...",
       "subtitle": "",
-      "icon": "server",
+      "icon": "zap",
       "tone": "positive|negative|warning|accent|neutral",
       "gauge_label": "",
       "gauge_caption": "",
-      "gauge_level": 0.5,
+      "gauge_level": 0.6,
       "stat_value": "",
       "stat_unit": "",
       "code_lines": [],
@@ -1302,23 +1184,23 @@ def _direct_bespoke_plan(
                 parsed = json.loads(m.group(0)) if m else {}
             if isinstance(parsed, dict) and parsed.get("scenes"):
                 raw_dict = parsed
-                _log(f"Director plan generated via {model_used} ({len(parsed['scenes'])} raw scenes).")
+                _log(f"Director plan generated via {model_used} ({len(parsed['scenes'])} raw scenes, aspect={aspect}).")
                 break
-            last_err = f"Empty scenes in JSON response ({raw[:160]})"
+            last_err = f"Empty scenes ({raw[:150]})"
         except Exception as e:
             last_err = str(e)
         _log(f"Director attempt {attempt + 1} failed: {last_err}")
 
     if not raw_dict.get("scenes"):
-        raise RuntimeError(f"Director LLM failed to produce valid scenes JSON after 2 attempts: {last_err}")
-    return _normalize_plan(raw_dict, words, duration, brand_cfg, available_assets=assets_list)
+        raise RuntimeError(f"Director LLM failed: {last_err}")
+    return _normalize_plan(raw_dict, words, duration, brand_cfg, aspect, ambient_override, available_assets=assets_list)
 
 
 # ---------------------------------------------------------------------------
-# Subtle Local Transition SFX Synthesizer
+# Dynamic SFX (Whoosh + Pop + Progressive Node Activation Chimes)
 # ---------------------------------------------------------------------------
 def _build_sfx_track(plan: DirectorPlan, duration: float, out_wav: Path) -> bool:
-    if len(plan.scenes) <= 1 or duration <= 0.5:
+    if len(plan.scenes) <= 1 and not any(s.step_times for s in plan.scenes):
         return False
     sr = 44100
     total = max(1, int(round(duration * sr)))
@@ -1326,46 +1208,47 @@ def _build_sfx_track(plan: DirectorPlan, duration: float, out_wav: Path) -> bool
     rng = np.random.default_rng(42)
 
     def _add_whoosh(at_sec: float) -> None:
-        dur_s = 0.28
+        dur_s, start = 0.28, int(at_sec * sr) - int(0.08 * sr)
         n = int(dur_s * sr)
-        start = int(at_sec * sr) - int(0.08 * sr)
-        if start < 0 or start >= total:
-            return
-        end = min(total, start + n)
-        k = end - start
-        if k < 16:
-            return
-        noise = rng.normal(0.0, 1.0, k).astype(np.float32)
-        kernel = np.hanning(31).astype(np.float32)
-        kernel /= kernel.sum()
-        soft = np.convolve(noise, kernel, mode="same")
-        env = np.sin(np.linspace(0.0, np.pi, k, dtype=np.float32)) ** 2
-        buf[start:end] += soft * env * 0.22
+        if 0 <= start < total:
+            end = min(total, start + n)
+            k = end - start
+            if k >= 16:
+                noise = rng.normal(0.0, 1.0, k).astype(np.float32)
+                ker = np.hanning(31).astype(np.float32)
+                ker /= ker.sum()
+                env = np.sin(np.linspace(0.0, np.pi, k, dtype=np.float32)) ** 2
+                buf[start:end] += np.convolve(noise, ker, mode="same") * env * 0.20
 
     def _add_pop(at_sec: float) -> None:
-        dur_s = 0.085
-        n = int(dur_s * sr)
-        start = int(at_sec * sr)
-        if start < 0 or start >= total:
-            return
-        end = min(total, start + n)
-        k = end - start
-        if k < 16:
-            return
-        t = np.linspace(0.0, dur_s, k, dtype=np.float32)
-        freq = np.linspace(480.0, 190.0, k, dtype=np.float32)
-        tone = np.sin(2.0 * np.pi * np.cumsum(freq) / sr)
-        env = np.exp(-t * 42.0) * np.sin(np.linspace(0.0, np.pi, k, dtype=np.float32))
-        buf[start:end] += tone * env * 0.08
+        dur_s, start = 0.08, int(at_sec * sr)
+        if 0 <= start < total:
+            end = min(total, start + int(dur_s * sr))
+            k = end - start
+            if k >= 16:
+                t = np.linspace(0.0, dur_s, k, dtype=np.float32)
+                freq = np.linspace(480.0, 210.0, k, dtype=np.float32)
+                buf[start:end] += np.sin(2.0 * np.pi * np.cumsum(freq) / sr) * np.exp(-t * 42.0) * 0.075
 
-    for i in range(1, len(plan.scenes)):
-        prev_l = plan.scenes[i - 1].layout
-        curr_l = plan.scenes[i].layout
-        cut_t = plan.scenes[i].start
-        if prev_l != curr_l:
-            _add_whoosh(cut_t)
-        if curr_l in {"pip", "split", "full_graphic"}:
-            _add_pop(cut_t + 0.16)
+    def _add_chime(at_sec: float, step_idx: int) -> None:
+        dur_s, start = 0.14, int(at_sec * sr)
+        if 0 <= start < total:
+            end = min(total, start + int(dur_s * sr))
+            k = end - start
+            if k >= 16:
+                t = np.linspace(0.0, dur_s, k, dtype=np.float32)
+                base_f = 523.25 * (1.0 + 0.08 * min(step_idx, 5))  # gentle ascending ping
+                buf[start:end] += np.sin(2.0 * np.pi * base_f * t) * np.exp(-t * 28.0) * 0.055
+
+    for i, sc in enumerate(plan.scenes):
+        if i > 0:
+            if plan.scenes[i - 1].layout != sc.layout:
+                _add_whoosh(sc.start)
+            if sc.layout != "full":
+                _add_pop(sc.start + 0.14)
+        if sc.template == "roadmap_path" and sc.step_times:
+            for si, rel_t in enumerate(sc.step_times[1:], start=1):
+                _add_chime(sc.start + rel_t, si)
 
     peak = float(np.max(np.abs(buf)))
     if peak < 1e-4:
@@ -1373,7 +1256,6 @@ def _build_sfx_track(plan: DirectorPlan, duration: float, out_wav: Path) -> bool
     if peak > 0.18:
         buf *= 0.18 / peak
     pcm = np.clip(buf * 32767.0, -32767, 32767).astype(np.int16)
-
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(out_wav), "wb") as wf:
         wf.setnchannels(1)
@@ -1384,127 +1266,17 @@ def _build_sfx_track(plan: DirectorPlan, duration: float, out_wav: Path) -> bool
 
 
 # ---------------------------------------------------------------------------
-# TSX Wiring & Visual Judge QA
+# TSX Wiring, Assets, Preview, Auto-Clip & Visual Judge
 # ---------------------------------------------------------------------------
-def _check_tsc(hw: HardwareProfile) -> tuple[bool, str]:
-    res = subprocess.run([hw.npx_bin, "tsc", "--noEmit"], cwd=str(STUDIO_DIR), capture_output=True, text=True)
-    return res.returncode == 0, (res.stdout + "\n" + res.stderr).strip()
-
-
 def _activate_studio_template(hw: HardwareProfile) -> bool:
-    target = SRC_DIR / "GeneratedScenes.tsx"
-    target.write_text(TEMPLATE_WRAPPER_TSX, encoding="utf-8")
-    ok, err = _check_tsc(hw)
-    if ok:
-        _log("Deterministic StudioScenes (7 templates) active — TSC OK.")
+    (SRC_DIR / "GeneratedScenes.tsx").write_text(TEMPLATE_WRAPPER_TSX, encoding="utf-8")
+    res = subprocess.run([hw.npx_bin, "tsc", "--noEmit"], cwd=str(STUDIO_DIR), capture_output=True, text=True)
+    if res.returncode == 0:
+        _log("Dynamic StudioScenes (9 templates incl. roadmap_path) active — TSC OK.")
         return True
-    _log(f"StudioScenes TSC error ({err[:280]}); using safe fallback.")
-    target.write_text(FALLBACK_GENERATED_TSX, encoding="utf-8")
+    _log(f"TSC error: {(res.stdout + res.stderr)[:320]}")
     return False
 
-
-def _visual_judge_and_refine(
-    plan: DirectorPlan, props: dict[str, Any], props_file: Path, hw: HardwareProfile, fps: int = 30
-) -> None:
-    if not _find_gemini_api_key():
-        return
-    visual_scenes = [s for s in plan.scenes if s.layout != "full"]
-    if not visual_scenes:
-        return
-
-    sample_frames: list[int] = []
-    if len(visual_scenes) == 1:
-        s = visual_scenes[0]
-        dur_s = max(1.0, s.end - s.start)
-        for frac in (0.15, 0.45, 0.72, 0.90):
-            sample_frames.append(max(1, int(round((s.start + dur_s * frac) * fps))))
-    else:
-        first_s = visual_scenes[0]
-        last_s = visual_scenes[-1]
-        sample_frames.append(max(1, int(round((first_s.start + min(0.55, (first_s.end - first_s.start) * 0.35)) * fps))))
-        sample_frames.append(max(1, int(round((first_s.start + (first_s.end - first_s.start) * 0.72) * fps))))
-        sample_frames.append(max(1, int(round((last_s.start + min(0.65, (last_s.end - last_s.start) * 0.30)) * fps))))
-        sample_frames.append(max(1, int(round((last_s.start + (last_s.end - last_s.start) * 0.78) * fps))))
-    sample_frames = sorted(set(sample_frames))
-    transcript_ref = " | ".join(
-        f"{s.id} ({s.layout}/{s.template}): " + " ".join(str(w.get("word", "")) for w in s.words)
-        for s in visual_scenes
-    )
-
-    tmp_dir = Path(tempfile.mkdtemp(prefix="nova_judge_"))
-    try:
-        imgs = []
-        _log(f"Visual Judge capturing {len(sample_frames)} preview frame(s)...")
-        for idx, fnum in enumerate(sample_frames):
-            out_png = tmp_dir / f"f{idx}.png"
-            res = subprocess.run(
-                [
-                    hw.npx_bin, "remotion", "still", "src/index.ts", "ReelVideo",
-                    str(out_png), f"--frame={fnum}", f"--props={props_file}",
-                ],
-                cwd=str(STUDIO_DIR), capture_output=True, text=True,
-            )
-            if res.returncode == 0 and out_png.exists():
-                imgs.append(out_png)
-        if not imgs:
-            return
-
-        sheet = tmp_dir / "judge_sheet.jpg"
-        if len(imgs) == 1:
-            shutil.copy2(imgs[0], sheet)
-        else:
-            cmd = [hw.ffmpeg_bin, "-y", "-v", "error"]
-            for p in imgs:
-                cmd += ["-i", str(p)]
-            inputs = "".join(f"[{i}:v]scale=540:960[v{i}];" for i in range(len(imgs)))
-            stack_in = "".join(f"[v{i}]" for i in range(len(imgs)))
-            coords = [f"{'0' if i % 2 == 0 else 'w0'}_{'0' if i // 2 == 0 else 'h0'}" for i in range(len(imgs))]
-            fc = f"{inputs}{stack_in}xstack=inputs={len(imgs)}:layout={'|'.join(coords)}"
-            cmd += ["-filter_complex", fc, "-q:v", "4", str(sheet)]
-            subprocess.run(cmd, check=True)
-
-        judge_prompt = f"""You are a strict Motion Graphics Creative Director reviewing preview frames of a 9:16 (1080x1920) vertical video.
-Spoken script reference per scene:
-{transcript_ref}
-
-Check 4 things:
-1. SPEAKER FACE FRAMING (in PiP circle & Split-Screen): Full head and eyes centered? Negative "face_y_shift" (-15..-22) if cut off at top; positive (+12) if way too much empty wall above head; else 0.
-2. NO BLANK ENTRANCE: Main graphic card visible immediately.
-3. FACTUAL & VERBATIM CLEANLINESS: No hallucinated numbers or reversed meaning.
-4. LEGIBILITY & STAGE FILL: Crisp Arabic + clean English, no overflow.
-
-Return ONLY JSON:
-{{"score": <0-100>, "face_y_shift": <integer -25..25>, "issues": ["specific fix 1"]}}"""
-
-        raw = _vision_call(judge_prompt, sheet)
-        m = re.search(r"\{.*\}", raw, flags=re.S)
-        if not m:
-            return
-        verdict = json.loads(m.group(0))
-        score = int(verdict.get("score", 90))
-        face_shift = int(verdict.get("face_y_shift", 0))
-        issues = verdict.get("issues") or []
-        _log(f"Visual Judge score: {score}/100 | face_y_shift: {face_shift} | issues: {issues}")
-
-        if abs(face_shift) >= 4:
-            cur_y = float(props.get("faceAnchor", {}).get("y", 42.0))
-            new_y = round(max(18.0, min(60.0, cur_y + face_shift)), 1)
-            props["faceAnchor"]["y"] = new_y
-            for sc_dict in props.get("scenes", []):
-                if isinstance(sc_dict.get("faceAnchor"), dict):
-                    sy = float(sc_dict["faceAnchor"].get("y", cur_y))
-                    sc_dict["faceAnchor"]["y"] = round(max(18.0, min(60.0, sy + face_shift)), 1)
-            props_file.write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
-            _log(f"Auto-corrected faceAnchor.y: {cur_y}% -> {new_y}%")
-    except Exception as e:
-        _log(f"Visual Judge skipped: {e}")
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-
-
-# ---------------------------------------------------------------------------
-# Main Pipeline
-# ---------------------------------------------------------------------------
 
 def _stage_assets(assets: list[str] | None) -> list[str]:
     if not assets:
@@ -1516,91 +1288,60 @@ def _stage_assets(assets: list[str] | None) -> list[str]:
     for raw_item in assets:
         p = Path(raw_item).expanduser().resolve()
         if not p.exists():
-            _log(f"Asset not found (skipped): {p}")
             continue
         files = sorted(f for f in p.iterdir() if f.suffix.lower() in exts) if p.is_dir() else [p]
         for f in files:
-            if f.suffix.lower() not in exts:
-                continue
             safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", f.name)
             shutil.copy2(f, dst_dir / safe_name)
             rel = f"assets/{safe_name}"
             if rel not in staged:
                 staged.append(rel)
-    if staged:
-        _log(f"Staged {len(staged)} image asset(s) for image_showcase: {staged}")
     return staged
 
 
-def _print_plan_preview(heard_transcript: str, plan: DirectorPlan, props_file: Path, video_path: Path) -> None:
-    print("\n" + "=" * 68)
-    print("  PLAN-ONLY PREVIEW — Review & edit props.json before rendering")
-    print("=" * 68)
+def _print_plan_preview(heard_transcript: str, plan: DirectorPlan, aspect: str, props_file: Path, video_path: Path) -> None:
+    print("\n" + "=" * 72)
+    print(f"  PLAN-ONLY PREVIEW (v5.0 | aspect={aspect} | ambient={plan.ambient_style})")
+    print("=" * 72)
     print(f"Transcript: {heard_transcript}\n")
     for s in plan.scenes:
-        extra = f" | image={s.image}" if s.image else (f" | stat={s.stat_value}" if s.stat_value else "")
-        print(f"  [{s.id}] {s.start:5.2f}s - {s.end:5.2f}s | {s.layout:12s} | {s.template:17s} | {s.title}{extra}")
+        side = f" ({s.card_side})" if s.layout == "side_card" else ""
+        st = f" | steps={s.step_times}" if s.step_times else ""
+        print(f"  [{s.id}] {s.start:5.2f}s - {s.end:5.2f}s | {s.layout + side:16s} | {s.template:17s} | {s.title}{st}")
         if s.cards:
-            print("       cards:", " / ".join(f"{c.title} ({c.badge})" if c.badge else c.title for c in s.cards))
-        if s.elements:
-            print("       elements:", " | ".join(s.elements))
-        if s.code_lines:
-            print("       code:", " ; ".join(s.code_lines[:3]))
+            print("       cards:", " -> ".join(c.title for c in s.cards))
         if s.footer_note:
             print(f"       footer: {s.footer_note}")
-    print("-" * 68)
+    print("-" * 72)
     print(f"Edit file : {props_file}")
     print(f"Then run  : {sys.executable} {Path(__file__)} \"{video_path}\" --rerender-only")
-    print("=" * 68 + "\n", flush=True)
+    print("=" * 72 + "\n", flush=True)
 
 
-def _auto_clip_video(
-    video: Path,
-    hw: HardwareProfile,
-    language: str,
-    resolved_model: str,
-    count: int = 1,
-    min_sec: int = 25,
-    max_sec: int = 55,
-) -> list[Path]:
+def _auto_clip_video(video: Path, hw: HardwareProfile, language: str, resolved_model: str, count: int = 1, min_sec: int = 25, max_sec: int = 58) -> list[Path]:
     meta = _probe_video_meta(video, hw.ffprobe_bin)
     duration = float(meta["duration"])
     if duration <= max_sec + 5:
-        _log(f"Auto-clip skipped: video is already {duration:.1f}s (<= {max_sec + 5}s).")
         return [video]
-
-    vid_hash = _fast_file_hash(video)
-    asr_dir = CACHE_ROOT / f"{vid_hash}_autoclip_asr"
+    asr_dir = CACHE_ROOT / f"{_fast_file_hash(video)}_autoclip_asr"
     asr_dir.mkdir(parents=True, exist_ok=True)
     cached_w = asr_dir / f"words_{language}_{resolved_model}.json"
     if cached_w.exists():
         words = json.loads(cached_w.read_text(encoding="utf-8"))
-        _log(f"Auto-clip cache hit: {len(words)} words.")
     else:
         words = _transcribe_words(video, hw, language=language, model_name=resolved_model)
         cached_w.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
-
     if not words:
         return [video]
 
     timed = " ".join(f"[{w['start']}s]{w['word']}" for w in words)
-    prompt = f"""أنت مونتير Reels محترف. لديك فيديو طويل مدته {duration:.1f} ثانية.
-اختر أفضل {count} مقطع/مقاطع مستقلة وذات قيمة عالية (مدة كل مقطع بين {min_sec} و{max_sec} ثانية).
-قواعد صارمة:
-1. يبدأ كل مقطع ببداية جملة أو سؤال قوي (Hook) وينتهي بنهاية جملة كاملة تماماً (ممنوع القص في منتصف الجملة أبداً).
-2. التوقيتات start و end يجب أن تطابق التوقيتات الموجودة في النص بالثانية.
-3. لا تجعل المقاطع تتداخل مع بعضها.
-
-النص بالتوقيتات:
+    prompt = f"""اختر أفضل {count} مقطع/مقاطع مستقلة (مدة كل مقطع بين {min_sec} و{max_sec} ثانية) من الفيديو التالي.
+يبدأ ببداية جملة/سؤال قوي وينتهي بنهاية جملة كاملة تماماً.
 {timed[:14000]}
-
-أخرج JSON Object واحد فقط:
-{{"clips": [{{"start": 15.0, "end": 54.5, "reason": "سؤال قوي مع إجابة مكتملة"}}]}}"""
-
+أخرج JSON فقط: {{"clips": [{{"start": 15.0, "end": 54.5, "reason": "..."}}]}}"""
     raw, _ = _llm_text_call(prompt, temperature=0.15, json_mode=True)
     m = re.search(r"\{.*\}", raw, flags=re.S)
-    parsed = json.loads(m.group(0)) if m else {}
-    clips_spec = parsed.get("clips") or []
+    clips_spec = (json.loads(m.group(0)).get("clips") if m else []) or []
     out_paths: list[Path] = []
     for idx, c in enumerate(clips_spec[: max(1, count)], start=1):
         s = max(0.0, float(c.get("start", 0.0)) - 0.12)
@@ -1609,122 +1350,152 @@ def _auto_clip_video(
             continue
         clip_out = video.with_name(f"{video.stem}_clip{idx}.mp4")
         _log(f"Auto-clip #{idx}: {s:.2f}s -> {e:.2f}s ({e - s:.1f}s) | {c.get('reason', '')}")
-
         def _cut_cmd(h: HardwareProfile, _s=s, _d=e - s, _o=clip_out):
-            return [
-                h.ffmpeg_bin, "-y", "-v", "error",
-                "-ss", f"{_s:.3f}", "-i", str(video), "-t", f"{_d:.3f}",
-                *_video_encode_args(h, crf=18),
-                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(_o),
-            ]
-
+            return [h.ffmpeg_bin, "-y", "-v", "error", "-ss", f"{_s:.3f}", "-i", str(video), "-t", f"{_d:.3f}", *_video_encode_args(h, crf=18), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(_o)]
         if _encode_with_fallback(_cut_cmd, hw) and clip_out.exists():
             out_paths.append(clip_out)
     return out_paths or [video]
 
 
+def _visual_judge_and_refine(plan: DirectorPlan, props: dict[str, Any], props_file: Path, hw: HardwareProfile, fps: int = 30) -> None:
+    if not _find_gemini_api_key():
+        return
+    visual_scenes = [s for s in plan.scenes if s.layout != "full"]
+    if not visual_scenes:
+        return
+    is_wide = props.get("aspect") == "16:9"
+    first_s, last_s = visual_scenes[0], visual_scenes[-1]
+    sample_frames = sorted({
+        max(1, int(round((first_s.start + min(0.8, (first_s.end - first_s.start) * 0.4)) * fps))),
+        max(1, int(round((first_s.start + (first_s.end - first_s.start) * 0.78) * fps))),
+        max(1, int(round((last_s.start + (last_s.end - last_s.start) * 0.45) * fps))),
+        max(1, int(round((last_s.start + (last_s.end - last_s.start) * 0.85) * fps))),
+    })
+    tmp_dir = Path(tempfile.mkdtemp(prefix="nova_judge_"))
+    try:
+        imgs = []
+        _log(f"Visual Judge capturing {len(sample_frames)} preview frame(s) ({props.get('aspect')})...")
+        for i, fnum in enumerate(sample_frames):
+            p = tmp_dir / f"f{i}.png"
+            r = subprocess.run([hw.npx_bin, "remotion", "still", "src/index.ts", "ReelVideo", str(p), f"--frame={fnum}", f"--props={props_file}"], cwd=str(STUDIO_DIR), capture_output=True, text=True)
+            if r.returncode == 0 and p.exists():
+                imgs.append(p)
+        if not imgs:
+            return
+        sheet = tmp_dir / "judge_sheet.jpg"
+        if len(imgs) == 1:
+            shutil.copy2(imgs[0], sheet)
+        else:
+            tw, th = (960, 540) if is_wide else (540, 960)
+            cmd = [hw.ffmpeg_bin, "-y", "-v", "error"]
+            for p in imgs:
+                cmd += ["-i", str(p)]
+            inputs = "".join(f"[{i}:v]scale={tw}:{th}[v{i}];" for i in range(len(imgs)))
+            stack_in = "".join(f"[v{i}]" for i in range(len(imgs)))
+            coords = [f"{'0' if i % 2 == 0 else 'w0'}_{'0' if i // 2 == 0 else 'h0'}" for i in range(len(imgs))]
+            cmd += ["-filter_complex", f"{inputs}{stack_in}xstack=inputs={len(imgs)}:layout={'|'.join(coords)}", "-q:v", "4", str(sheet)]
+            subprocess.run(cmd, check=True)
+        raw = _vision_call(
+            f'Review these {props.get("aspect")} studio video frames (face framing, no overlap, crisp Arabic/English, clear progressive roadmap/card glow). Return ONLY JSON: {{"score": 90, "face_y_shift": 0, "issues": []}}',
+            sheet,
+        )
+        m = re.search(r"\{.*\}", raw, flags=re.S)
+        if not m:
+            return
+        verdict = json.loads(m.group(0))
+        _log(f"Visual Judge score: {verdict.get('score', 90)}/100 | face_y_shift: {verdict.get('face_y_shift', 0)} | issues: {verdict.get('issues', [])}")
+        shift = int(verdict.get("face_y_shift", 0))
+        if abs(shift) >= 4:
+            cur_y = float(props.get("faceAnchor", {}).get("y", 42.0))
+            new_y = round(max(18.0, min(60.0, cur_y + shift)), 1)
+            props["faceAnchor"]["y"] = new_y
+            for sd in props.get("scenes", []):
+                if isinstance(sd.get("faceAnchor"), dict):
+                    sd["faceAnchor"]["y"] = round(max(18.0, min(60.0, float(sd["faceAnchor"].get("y", cur_y)) + shift)), 1)
+            props_file.write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as e:
+        _log(f"Visual Judge skipped: {e}")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Main Pipeline
+# ---------------------------------------------------------------------------
 def render_reel(
-    video_path: str,
-    language: str = "ar",
-    whisper_model: str = "auto",
-    style_note: str = "",
-    brand_handle: str = "",
-    enhance_audio: bool = True,
-    trim_silence: bool = True,
-    enable_judge: bool = True,
-    show_captions: bool = False,
-    enable_sfx: bool = True,
-    fps: int = 30,
-    crf: int = 18,
-    force_rebuild: bool = False,
-    rerender_only: bool = False,
-    plan_only: bool = False,
-    auto_clip: bool = False,
-    auto_clip_count: int = 1,
-    assets: list[str] | None = None,
-    enable_outro: bool = True,
+    video_path: str, language: str = "ar", whisper_model: str = "auto",
+    style_note: str = "", brand_handle: str = "", aspect: str = "9:16",
+    ambient_style: str = "auto", enhance_audio: bool = True, trim_silence: bool = True,
+    enable_judge: bool = True, show_captions: bool = False, enable_sfx: bool = True,
+    fps: int = 30, crf: int = 18, force_rebuild: bool = False, rerender_only: bool = False,
+    plan_only: bool = False, auto_clip: bool = False, auto_clip_count: int = 1,
+    assets: list[str] | None = None, enable_outro: bool = True,
 ) -> dict[str, Any]:
     if not (STUDIO_DIR / "node_modules/remotion").exists():
-        return {"status": "error", "message": f"Remotion is not installed in {STUDIO_DIR}"}
+        return {"status": "error", "message": f"Remotion not installed in {STUDIO_DIR}"}
 
     hw = _detect_hardware()
     brand_cfg = _load_brand_config()
     resolved_handle = brand_handle.strip() or str(brand_cfg.get("handle", "")).strip()
-
-    _log(
-        f"Hardware: {hw.os_name} | CPU={hw.cpu_threads} | RAM_free={hw.ram_available_gb}GB | "
-        f"GPU={hw.gpu_name} ({hw.gpu_vram_mb}MB) | Encoder={hw.video_encoder} | "
-        f"Whisper={hw.whisper_device}/{hw.whisper_compute}:{hw.default_whisper_model} | Concurrency={hw.remotion_concurrency}"
-    )
-
     video = Path(video_path).expanduser().resolve()
     if not video.exists():
         return {"status": "error", "message": f"Video not found: {video}"}
 
-    resolved_model_early = hw.default_whisper_model if whisper_model in ("", "auto") else whisper_model
-    if auto_clip and not rerender_only:
-        clips = _auto_clip_video(video, hw, language, resolved_model_early, count=max(1, int(auto_clip_count)))
-        if len(clips) > 1 or clips[0] != video:
-            results = []
-            for cp in clips:
-                results.append(
-                    render_reel(
-                        video_path=str(cp),
-                        language=language,
-                        whisper_model=whisper_model,
-                        style_note=style_note,
-                        brand_handle=brand_handle,
-                        enhance_audio=enhance_audio,
-                        trim_silence=trim_silence,
-                        enable_judge=enable_judge,
-                        show_captions=show_captions,
-                        enable_sfx=enable_sfx,
-                        fps=fps,
-                        crf=crf,
-                        force_rebuild=force_rebuild,
-                        rerender_only=False,
-                        plan_only=plan_only,
-                        auto_clip=False,
-                        assets=assets,
-                        enable_outro=enable_outro,
-                    )
-                )
-            return results[0] if len(results) == 1 else {"status": "ok", "mode": "auto_clip_batch", "clips": results}
-
     PUBLIC_DIR.mkdir(parents=True, exist_ok=True)
     SRC_DIR.mkdir(parents=True, exist_ok=True)
     props_file = STUDIO_DIR / "props.json"
-    out_video = _next_output_path(video, suffix="_STUDIO")
     fps = 60 if int(fps) >= 50 else 30
 
     if rerender_only and props_file.exists() and (PUBLIC_DIR / "input.mp4").exists():
-        _log(f"Re-rendering existing props.json -> {out_video.name}...")
+        props = json.loads(props_file.read_text(encoding="utf-8"))
+        asp_tag = "_16x9" if props.get("aspect") == "16:9" else "_STUDIO"
+        out_video = _next_output_path(video, suffix=asp_tag)
+        _log(f"Re-rendering existing props.json ({props.get('aspect', '9:16')}) -> {out_video.name}...")
         subprocess.run(
-            [
-                hw.npx_bin, "remotion", "render", "src/index.ts", "ReelVideo",
-                str(out_video), f"--props={props_file}",
-                f"--concurrency={hw.remotion_concurrency}",
-                "--codec=h264", "--pixel-format=yuv420p", f"--crf={crf}", "--audio-codec=aac",
-            ],
+            [hw.npx_bin, "remotion", "render", "src/index.ts", "ReelVideo", str(out_video), f"--props={props_file}",
+             f"--concurrency={hw.remotion_concurrency}", "--codec=h264", "--pixel-format=yuv420p", f"--crf={crf}", "--audio-codec=aac"],
             cwd=str(STUDIO_DIR), check=True,
         )
-        props = json.loads(props_file.read_text(encoding="utf-8"))
         return {
-            "status": "ok",
-            "mode": "rerender_only",
+            "status": "ok", "mode": "rerender_only", "aspect": props.get("aspect", "9:16"),
             "output_video": str(out_video),
             "duration_sec": round(int(props.get("durationInFrames", 300)) / max(1, int(props.get("fps", 30))), 2),
             "props_json": str(props_file),
         }
 
+    resolved_model_early = hw.default_whisper_model if whisper_model in ("", "auto") else whisper_model
+    if auto_clip:
+        clips = _auto_clip_video(video, hw, language, resolved_model_early, count=max(1, int(auto_clip_count)))
+        if len(clips) > 1 or clips[0] != video:
+            results = [
+                render_reel(
+                    video_path=str(cp), language=language, whisper_model=whisper_model, style_note=style_note,
+                    brand_handle=brand_handle, aspect=aspect, ambient_style=ambient_style,
+                    enhance_audio=enhance_audio, trim_silence=trim_silence, enable_judge=enable_judge,
+                    show_captions=show_captions, enable_sfx=enable_sfx, fps=fps, crf=crf,
+                    force_rebuild=force_rebuild, rerender_only=False, plan_only=plan_only,
+                    auto_clip=False, assets=assets, enable_outro=enable_outro,
+                )
+                for cp in clips
+            ]
+            return results[0] if len(results) == 1 else {"status": "ok", "mode": "auto_clip_batch", "clips": results}
+
+    src_meta_raw = _probe_video_meta(video, hw.ffprobe_bin)
+    resolved_aspect = ("16:9" if src_meta_raw["width"] > src_meta_raw["height"] else "9:16") if aspect == "auto" else ("16:9" if aspect == "16:9" else "9:16")
+    out_w, out_h = (1920, 1080) if resolved_aspect == "16:9" else (1080, 1920)
+    out_video = _next_output_path(video, suffix="_16x9_STUDIO" if resolved_aspect == "16:9" else "_STUDIO")
+
+    _log(
+        f"Hardware: {hw.os_name} | RAM_free={hw.ram_available_gb}GB | GPU={hw.gpu_name} | "
+        f"Encoder={hw.video_encoder} | Whisper={hw.whisper_device}:{resolved_model_early} | Aspect={resolved_aspect} ({out_w}x{out_h})"
+    )
+
     vid_hash = _fast_file_hash(video)
-    color_grade = os.environ.get("STUDIO_COLOR_GRADE", "studio_v2").strip().lower()
-    proc_sig = _short_hash(f"t={trim_silence}|e={enhance_audio}|fps={fps}|cg={color_grade}")
-    brand_sig = _short_hash(json.dumps(brand_cfg, sort_keys=True)) if brand_cfg else "nobrand"
+    proc_sig = _short_hash(f"t={trim_silence}|e={enhance_audio}|fps={fps}")
     staged_assets = _stage_assets(assets)
     assets_sig = _short_hash(",".join(staged_assets)) if staged_assets else "noassets"
-    style_sig = _short_hash(f"v4.5|{brand_sig}|{assets_sig}|{style_note.strip()}")
-    resolved_model = hw.default_whisper_model if whisper_model in ("", "auto") else whisper_model
+    brand_sig = _short_hash(json.dumps(brand_cfg, sort_keys=True)) if brand_cfg else "nobrand"
+    style_sig = _short_hash(f"v5.0|{resolved_aspect}|{ambient_style}|{brand_sig}|{assets_sig}|{style_note.strip()}")
 
     cache_dir = CACHE_ROOT / f"{vid_hash}_{proc_sig}"
     asr_cache_dir = CACHE_ROOT / f"{vid_hash}_asr_t{int(trim_silence)}"
@@ -1732,39 +1503,29 @@ def render_reel(
     asr_cache_dir.mkdir(parents=True, exist_ok=True)
     _prune_old_caches(max_keep=8)
 
-    cached_video = cache_dir / "preprocessed.mp4"
-    cached_meta = cache_dir / "meta.json"
-    cached_face = cache_dir / "face_anchor.json"
-    cached_raw_words = asr_cache_dir / f"words_raw_{language}_{resolved_model}.json"
-    cached_words = asr_cache_dir / f"words_proof_v4_{language}_{resolved_model}.json"
-    cached_heard = asr_cache_dir / f"heard_v4_{language}_{resolved_model}.txt"
-    cached_plan = cache_dir / f"plan_{language}_{resolved_model}_{style_sig}.json"
+    cached_video, cached_meta, cached_face = cache_dir / "preprocessed.mp4", cache_dir / "meta.json", cache_dir / "face_anchor.json"
+    cached_raw_words = asr_cache_dir / f"words_raw_{language}_{resolved_model_early}.json"
+    cached_words = asr_cache_dir / f"words_proof_v5_{language}_{resolved_model_early}.json"
+    cached_heard = asr_cache_dir / f"heard_v5_{language}_{resolved_model_early}.txt"
+    cached_plan = cache_dir / f"plan_{language}_{resolved_model_early}_{style_sig}.json"
 
-    # Stage 1: Probe + Preprocess
     if not force_rebuild and cached_video.exists() and cached_meta.exists():
-        _log("Cache hit: preprocessed video & metadata.")
         meta = json.loads(cached_meta.read_text(encoding="utf-8"))
+        _log("Cache hit: preprocessed video.")
     else:
-        src_meta = _probe_video_meta(video, hw.ffprobe_bin)
-        _preprocess_video(
-            video, cached_video, src_meta, hw,
-            target_fps=fps, enhance_audio=enhance_audio, trim_silence=trim_silence,
-        )
+        _preprocess_video(video, cached_video, src_meta_raw, hw, target_fps=fps, enhance_audio=enhance_audio, trim_silence=trim_silence)
         meta = _probe_video_meta(cached_video, hw.ffprobe_bin)
         cached_meta.write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
     shutil.copy2(cached_video, PUBLIC_DIR / "input.mp4")
     duration = float(meta["duration"])
 
-    # Stage 2: Global Face Anchor
     if not force_rebuild and cached_face.exists():
         face_anchor = json.loads(cached_face.read_text(encoding="utf-8"))
-        _log(f"Cache hit: face_anchor={face_anchor}")
     else:
         face_anchor = _detect_face_anchor(cached_video, duration, hw)
         cached_face.write_text(json.dumps(face_anchor, indent=2), encoding="utf-8")
 
-    # Stage 3: Transcription + Audio-First Proofreading
     heard_transcript = ""
     if not meta.get("has_audio", True):
         words: list[dict[str, Any]] = []
@@ -1773,9 +1534,8 @@ def render_reel(
             raw_words = json.loads(cached_raw_words.read_text(encoding="utf-8"))
             _log(f"Cache hit: raw transcript ({len(raw_words)} words).")
         else:
-            raw_words = _transcribe_words(cached_video, hw, language=language, model_name=resolved_model)
+            raw_words = _transcribe_words(cached_video, hw, language=language, model_name=resolved_model_early)
             cached_raw_words.write_text(json.dumps(raw_words, ensure_ascii=False, indent=2), encoding="utf-8")
-
         if not force_rebuild and cached_words.exists() and cached_heard.exists():
             words = json.loads(cached_words.read_text(encoding="utf-8"))
             heard_transcript = cached_heard.read_text(encoding="utf-8").strip()
@@ -1786,24 +1546,21 @@ def render_reel(
             cached_heard.write_text(heard_transcript, encoding="utf-8")
             _log(f"Heard transcript: {heard_transcript}")
 
-    # Stage 4: Director Plan + Dynamic Per-Scene Face Tracking
     if not force_rebuild and cached_plan.exists():
         plan = DirectorPlan.model_validate(json.loads(cached_plan.read_text(encoding="utf-8")))
-        _log(f"Cache hit: director plan ({len(plan.scenes)} scenes).")
+        _log(f"Cache hit: director plan ({len(plan.scenes)} scenes, aspect={resolved_aspect}).")
     else:
         plan = _direct_bespoke_plan(
-            words, duration, style_note=style_note, heard_transcript=heard_transcript, brand_cfg=brand_cfg, available_assets=staged_assets
+            words, duration, aspect=resolved_aspect, style_note=style_note,
+            heard_transcript=heard_transcript, brand_cfg=brand_cfg,
+            ambient_override=ambient_style, available_assets=staged_assets,
         )
         _attach_scene_face_anchors(cached_video, plan, face_anchor)
+        _align_step_times_to_words(plan)
         cached_plan.write_text(json.dumps(plan.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # Stage 5: Activate Deterministic StudioScenes (7 templates)
     _activate_studio_template(hw)
-
-    # Stage 6: SFX & BGM
-    sfx_file = ""
-    if enable_sfx and _build_sfx_track(plan, duration, PUBLIC_DIR / "sfx.wav"):
-        sfx_file = "sfx.wav"
+    sfx_file = "sfx.wav" if (enable_sfx and _build_sfx_track(plan, duration, PUBLIC_DIR / "sfx.wav")) else ""
     bgm_file = "bgm.mp3" if (PUBLIC_DIR / "bgm.mp3").exists() else ""
 
     video_frames = max(30, int(round(duration * fps)))
@@ -1812,82 +1569,57 @@ def render_reel(
     outro_frames = max(24, int(round(float(outro_cfg.get("durationSec", 1.6)) * fps))) if outro_enabled else 0
 
     props = {
-        "videoFile": "input.mp4",
-        "bgmFile": bgm_file,
-        "sfxFile": sfx_file,
-        "fps": fps,
-        "brandHandle": resolved_handle,
+        "videoFile": "input.mp4", "bgmFile": bgm_file, "sfxFile": sfx_file,
+        "aspect": resolved_aspect, "width": out_w, "height": out_h,
+        "ambientStyle": plan.ambient_style,
+        "fps": fps, "brandHandle": resolved_handle,
         "outro": outro_cfg if outro_enabled else {"enabled": False},
         "videoDurationFrames": video_frames,
-        "sourceWidth": int(meta["width"]),
-        "sourceHeight": int(meta["height"]),
-        "faceAnchor": face_anchor,
-        "palette": plan.palette.model_dump(),
-        "keywords": plan.keywords,
-        "showCaptions": show_captions,
+        "sourceWidth": int(meta["width"]), "sourceHeight": int(meta["height"]),
+        "faceAnchor": face_anchor, "palette": plan.palette.model_dump(),
+        "keywords": plan.keywords, "showCaptions": show_captions,
         "durationInFrames": video_frames + outro_frames,
-        "words": words,
-        "scenes": [s.model_dump() for s in plan.scenes],
+        "words": words, "scenes": [s.model_dump() for s in plan.scenes],
     }
     props_file.write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
-    (cache_dir / "props.json").write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
 
     if plan_only:
-        _print_plan_preview(heard_transcript, plan, props_file, video)
+        _print_plan_preview(heard_transcript, plan, resolved_aspect, props_file, video)
         return {
-            "status": "plan_ready",
-            "mode": "plan_only",
-            "props_json": str(props_file),
-            "duration_sec": round(duration, 2),
-            "outro_enabled": outro_enabled,
-            "scenes_count": len(plan.scenes),
+            "status": "plan_ready", "mode": "plan_only", "aspect": resolved_aspect,
+            "ambient_style": plan.ambient_style, "props_json": str(props_file),
+            "duration_sec": round(duration, 2), "scenes_count": len(plan.scenes),
             "layouts": [s.layout for s in plan.scenes],
             "templates": [s.template for s in plan.scenes if s.layout != "full"],
             "heard_transcript": heard_transcript,
-            "next_step": f"Edit {props_file} if needed, then re-run with --rerender-only",
         }
 
-    # Stage 7: Visual Judge QA
     if enable_judge:
         _visual_judge_and_refine(plan, props, props_file, hw, fps=fps)
 
-    # Stage 8: Final Remotion Render
-    _log(f"Rendering {props['durationInFrames']} frames @ {fps}fps -> {out_video.name}...")
+    _log(f"Rendering {props['durationInFrames']} frames ({out_w}x{out_h} @ {fps}fps) -> {out_video.name}...")
     subprocess.run(
-        [
-            hw.npx_bin, "remotion", "render", "src/index.ts", "ReelVideo",
-            str(out_video),
-            f"--props={props_file}",
-            f"--concurrency={hw.remotion_concurrency}",
-            "--codec=h264",
-            "--pixel-format=yuv420p",
-            f"--crf={crf}",
-            "--audio-codec=aac",
-        ],
+        [hw.npx_bin, "remotion", "render", "src/index.ts", "ReelVideo", str(out_video), f"--props={props_file}",
+         f"--concurrency={hw.remotion_concurrency}", "--codec=h264", "--pixel-format=yuv420p", f"--crf={crf}", "--audio-codec=aac"],
         cwd=str(STUDIO_DIR), check=True,
     )
-
     return {
-        "status": "ok",
-        "output_video": str(out_video),
-        "duration_sec": round(duration, 2),
-        "fps": fps,
-        "frames": props["durationInFrames"],
-        "hardware": f"{hw.gpu_name} / {hw.video_encoder} / whisper={hw.whisper_device}:{resolved_model}",
-        "face_anchor": props["faceAnchor"],
-        "scenes_count": len(plan.scenes),
-        "layouts": [s.layout for s in plan.scenes],
+        "status": "ok", "aspect": resolved_aspect, "resolution": f"{out_w}x{out_h}",
+        "output_video": str(out_video), "duration_sec": round((video_frames + outro_frames) / fps, 2),
+        "fps": fps, "frames": props["durationInFrames"], "face_anchor": props["faceAnchor"],
+        "scenes_count": len(plan.scenes), "layouts": [s.layout for s in plan.scenes],
         "templates": [s.template for s in plan.scenes if s.layout != "full"],
-        "cache_dir": str(cache_dir),
         "props_json": str(props_file),
     }
 
 
 def _build_cli() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="NovaShell Video Studio Engine v4.0")
-    p.add_argument("video_path", nargs="?", default="", help="Path to source video")
+    p = argparse.ArgumentParser(description="NovaShell Video Studio Engine v5.0")
+    p.add_argument("video_path", nargs="?", default="")
     p.add_argument("--language", default="ar")
-    p.add_argument("--whisper-model", default="auto", help="auto|tiny|base|small|medium|large-v3-turbo")
+    p.add_argument("--whisper-model", default="auto")
+    p.add_argument("--aspect", default="9:16", choices=["auto", "9:16", "16:9"])
+    p.add_argument("--ambient", default="auto", choices=["auto", "grid", "dots", "orbs", "mesh"])
     p.add_argument("--style-note", default="")
     p.add_argument("--brand-handle", default="")
     p.add_argument("--fps", type=int, default=30, choices=[30, 60])
@@ -1897,14 +1629,14 @@ def _build_cli() -> argparse.ArgumentParser:
     p.add_argument("--enable-judge", default=True, action=argparse.BooleanOptionalAction)
     p.add_argument("--show-captions", default=False, action=argparse.BooleanOptionalAction)
     p.add_argument("--enable-sfx", default=True, action=argparse.BooleanOptionalAction)
+    p.add_argument("--outro", default=True, action=argparse.BooleanOptionalAction)
     p.add_argument("--force-rebuild", default=False, action=argparse.BooleanOptionalAction)
     p.add_argument("--rerender-only", default=False, action=argparse.BooleanOptionalAction)
     p.add_argument("--plan-only", default=False, action=argparse.BooleanOptionalAction)
     p.add_argument("--auto-clip", default=False, action=argparse.BooleanOptionalAction)
     p.add_argument("--auto-clip-count", type=int, default=1)
-    p.add_argument("--assets", nargs="*", default=[], help="Image files or folder for image_showcase")
-    p.add_argument("--outro", default=True, action=argparse.BooleanOptionalAction)
-    p.add_argument("--probe-only", action="store_true", help="Print detected hardware profile and exit")
+    p.add_argument("--assets", nargs="*", default=[])
+    p.add_argument("--probe-only", action="store_true")
     return p
 
 
@@ -1919,24 +1651,16 @@ if __name__ == "__main__":
     try:
         res = render_reel(
             video_path=args.video_path or str(PUBLIC_DIR / "input.mp4"),
-            language=args.language,
-            whisper_model=args.whisper_model,
-            style_note=args.style_note,
-            brand_handle=args.brand_handle,
-            enhance_audio=args.enhance_audio,
-            trim_silence=args.trim_silence,
-            enable_judge=args.enable_judge,
-            show_captions=args.show_captions,
-            enable_sfx=args.enable_sfx,
-            fps=args.fps,
-            crf=args.crf,
-            force_rebuild=args.force_rebuild,
-            rerender_only=args.rerender_only,
-            plan_only=args.plan_only,
-            auto_clip=args.auto_clip,
-            auto_clip_count=args.auto_clip_count,
+            language=args.language, whisper_model=args.whisper_model,
+            style_note=args.style_note, brand_handle=args.brand_handle,
+            aspect=args.aspect, ambient_style=args.ambient,
+            enhance_audio=args.enhance_audio, trim_silence=args.trim_silence,
+            enable_judge=args.enable_judge, show_captions=args.show_captions,
+            enable_sfx=args.enable_sfx, enable_outro=args.outro,
+            fps=args.fps, crf=args.crf, force_rebuild=args.force_rebuild,
+            rerender_only=args.rerender_only, plan_only=args.plan_only,
+            auto_clip=args.auto_clip, auto_clip_count=args.auto_clip_count,
             assets=args.assets,
-            enable_outro=args.outro,
         )
         print(RESULT_MARKER + json.dumps(res, ensure_ascii=False), flush=True)
     except Exception as exc:

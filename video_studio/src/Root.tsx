@@ -28,15 +28,15 @@ export const RemotionRoot: React.FC = () => {
         scenes: [],
       }}
       calculateMetadata={({ props }) => {
-        const p = props as unknown as ReelProps;
-        const resolvedFps = Math.max(24, Math.min(60, Number(p.fps) || 30));
-        return {
-          durationInFrames: Math.max(30, Number(p.durationInFrames) || 300),
-          fps: resolvedFps,
-          width: 1080,
-          height: 1920,
-        };
-      }}
+          const p = props as unknown as Record<string, any>;
+          const wide = p?.aspect === "16:9";
+          return {
+            width: Number(p?.width) || (wide ? 1920 : 1080),
+            height: Number(p?.height) || (wide ? 1080 : 1920),
+            fps: Number(p?.fps) || 30,
+            durationInFrames: Math.max(30, Number(p?.durationInFrames) || 300),
+          };
+        }}
     />
   );
 };

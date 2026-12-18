@@ -20,7 +20,9 @@ export interface WordItem {
 
 export interface SceneItem {
   id?: string;
-  layout?: "full" | "pip" | "split" | "full_graphic";
+  layout?: "full" | "pip" | "split" | "full_graphic" | "side_card";
+  card_side?: "auto" | "left" | "right";
+  scene_accent?: string;
   zoom?: "in" | "out" | "none";
   start: number;
   end: number;
@@ -43,6 +45,10 @@ export interface ReelProps {
   videoFile: string;
   bgmFile?: string;
   sfxFile?: string;
+  aspect?: "9:16" | "16:9";
+  width?: number;
+  height?: number;
+  ambientStyle?: "grid" | "dots" | "orbs" | "mesh";
   fps?: number;
   brandHandle?: string;
   videoDurationFrames?: number;
@@ -58,42 +64,16 @@ export interface ReelProps {
   scenes: SceneItem[];
 }
 
-type LayoutMode = "full" | "pip" | "split" | "full_graphic";
-
-const LAYOUT_BOX: Record<
-  LayoutMode,
-  {
-    top: number;
-    right: number;
-    width: number;
-    height: number;
-    radius: number;
-    border: number;
-    bgOpacity: number;
-    videoOpacity: number;
-    targetFaceY: number;
-    extraScale: number;
-  }
-> = {
-  full: {
-    top: 0, right: 0, width: 1080, height: 1920, radius: 0, border: 0,
-    bgOpacity: 0, videoOpacity: 1, targetFaceY: 42, extraScale: 1.0,
-  },
-  pip: {
-    top: 86, right: 64, width: 340, height: 340, radius: 170, border: 8,
-    bgOpacity: 1, videoOpacity: 1, targetFaceY: 44, extraScale: 1.12,
-  },
-  split: {
-    top: 1005, right: 54, width: 972, height: 625, radius: 34, border: 6,
-    bgOpacity: 1, videoOpacity: 1, targetFaceY: 40, extraScale: 1.0,
-  },
-  full_graphic: {
-    top: 120, right: 120, width: 240, height: 240, radius: 120, border: 6,
-    bgOpacity: 1, videoOpacity: 0, targetFaceY: 42, extraScale: 1.2,
-  },
-};
+type LayoutMode = "full" | "pip" | "split" | "full_graphic" | "side_card";
 
 const isLatinToken = (token: string) => /^[A-Za-z0-9\+\#\.\-_\/:%]+$/.test(token);
+const isValidHex = (s?: string) => Boolean(s && /^#[0-9a-fA-F]{6}$/.test(s.trim()));
+
+const getLayout = (s?: SceneItem): LayoutMode => {
+  const l = s?.layout;
+  if (l === "pip" || l === "split" || l === "full_graphic" || l === "side_card" || l === "full") return l;
+  return "full";
+};
 
 const computeObjectPosition = (
   boxW: number,
@@ -102,6 +82,7 @@ const computeObjectPosition = (
   srcH: number,
   faceX: number,
   faceY: number,
+  targetFaceX: number,
   targetFaceY: number
 ): string => {
   const srcAspect = Math.max(0.2, srcW / Math.max(1, srcH));
@@ -118,7 +99,7 @@ const computeObjectPosition = (
   } else if (srcAspect > boxAspect + 0.02) {
     const scaledW = boxH * srcAspect;
     const overflowX = Math.max(1, scaledW - boxW);
-    const rawX = (((faceX / 100) * scaledW - 0.5 * boxW) / overflowX) * 100;
+    const rawX = (((faceX / 100) * scaledW - (targetFaceX / 100) * boxW) / overflowX) * 100;
     posX = Math.max(0, Math.min(100, rawX));
   }
 
@@ -158,16 +139,94 @@ const buildCaptionChunks = (words: WordItem[]): WordItem[][] => {
   return chunks;
 };
 
-const getLayout = (s?: SceneItem): LayoutMode => {
-  const l = s?.layout;
-  if (l === "pip" || l === "split" || l === "full_graphic" || l === "full") return l;
-  return "full";
+interface BoxSpec {
+  top: number;
+  right: number;
+  width: number;
+  height: number;
+  radius: number;
+  border: number;
+  bgOpacity: number;
+  videoOpacity: number;
+  targetFaceX: number;
+  targetFaceY: number;
+  extraScale: number;
+}
+
+const getBoxSpec = (layout: LayoutMode, width: number, height: number, showCaptions: boolean): BoxSpec => {
+  const isWide = width > height;
+
+  if (isWide) {
+    switch (layout) {
+      case "pip":
+        return {
+          top: 52, right: 56, width: 250, height: 250, radius: 125, border: 6,
+          bgOpacity: 1, videoOpacity: 1, targetFaceX: 50, targetFaceY: 42, extraScale: 1.12,
+        };
+      case "split":
+        return {
+          top: 90, right: 56, width: Math.round(width * 0.42), height: height - 180, radius: 30, border: 5,
+          bgOpacity: 1, videoOpacity: 1, targetFaceX: 50, targetFaceY: 40, extraScale: 1.0,
+        };
+      case "full_graphic":
+        return {
+          top: 80, right: 80, width: 200, height: 200, radius: 100, border: 4,
+          bgOpacity: 1, videoOpacity: 0, targetFaceX: 50, targetFaceY: 42, extraScale: 1.15,
+        };
+      case "side_card":
+      case "full":
+      default:
+        return {
+          top: 0, right: 0, width, height, radius: 0, border: 0,
+          bgOpacity: layout === "side_card" ? 0.25 : 0,
+          videoOpacity: 1,
+          targetFaceX: 50, targetFaceY: 40,
+          extraScale: layout === "side_card" ? 1.05 : 1.0,
+        };
+    }
+  }
+
+  // Vertical 9:16
+  switch (layout) {
+    case "pip":
+      return {
+        top: 86, right: 64, width: 340, height: 340, radius: 170, border: 8,
+        bgOpacity: 1, videoOpacity: 1, targetFaceX: 50, targetFaceY: 44, extraScale: 1.12,
+      };
+    case "split":
+      return {
+        top: showCaptions ? 1005 : 985,
+        right: 54,
+        width: width - 108,
+        height: showCaptions ? 625 : 845,
+        radius: 34,
+        border: 6,
+        bgOpacity: 1, videoOpacity: 1, targetFaceX: 50, targetFaceY: 40, extraScale: 1.0,
+      };
+    case "side_card":
+      return {
+        top: 970, right: 48, width: width - 96, height: 870, radius: 36, border: 5,
+        bgOpacity: 1, videoOpacity: 1, targetFaceX: 50, targetFaceY: 40, extraScale: 1.02,
+      };
+    case "full_graphic":
+      return {
+        top: 120, right: 120, width: 240, height: 240, radius: 120, border: 6,
+        bgOpacity: 1, videoOpacity: 0, targetFaceX: 50, targetFaceY: 42, extraScale: 1.2,
+      };
+    case "full":
+    default:
+      return {
+        top: 0, right: 0, width, height, radius: 0, border: 0,
+        bgOpacity: 0, videoOpacity: 1, targetFaceX: 50, targetFaceY: 42, extraScale: 1.0,
+      };
+  }
 };
 
 export const ReelVideo: React.FC<ReelProps> = ({
   videoFile,
   bgmFile,
   sfxFile,
+  ambientStyle = "grid",
   brandHandle = "",
   videoDurationFrames,
   outro,
@@ -181,9 +240,10 @@ export const ReelVideo: React.FC<ReelProps> = ({
   scenes,
 }) => {
   const frame = useCurrentFrame();
-  const { fps, durationInFrames } = useVideoConfig();
+  const { fps, durationInFrames, width, height } = useVideoConfig();
+  const isWide = width > height;
   const currentSec = frame / fps;
-  const palette: DynamicPalette = { ...DEFAULT_PALETTE, ...(customPalette || {}) };
+  const basePalette: DynamicPalette = { ...DEFAULT_PALETTE, ...(customPalette || {}) };
 
   const outroEnabled = Boolean(outro?.enabled && (outro?.headline || brandHandle));
   const outroFrames = outroEnabled ? Math.max(24, Math.round((outro?.durationSec ?? 1.6) * fps)) : 0;
@@ -209,20 +269,26 @@ export const ReelVideo: React.FC<ReelProps> = ({
   const currLayout = getLayout(currScene);
   const prevLayout = prevScene ? getLayout(prevScene) : currLayout;
 
+  // Dynamic per-scene accent tint while preserving base palette harmony
+  const activePalette: DynamicPalette = isValidHex(currScene?.scene_accent)
+    ? {
+        ...basePalette,
+        accent: currScene.scene_accent!.trim(),
+        accentSoft: `${currScene.scene_accent!.trim()}29`,
+      }
+    : basePalette;
+
   const sceneStartFrame = Math.round(currScene.start * fps);
   const sceneEndFrame = Math.max(sceneStartFrame + 12, Math.round(currScene.end * fps));
   const sceneFrames = sceneEndFrame - sceneStartFrame;
   const localFrame = Math.max(0, frame - sceneStartFrame);
 
   const layoutChanged = prevLayout !== currLayout;
-  const transFrames = Math.max(10, Math.min(22, Math.floor(sceneFrames * 0.2)));
+  const transFrames = Math.max(10, Math.min(20, Math.floor(sceneFrames * 0.18)));
   const morphT = layoutChanged ? anim(localFrame, 0, transFrames, "inOut") : 1;
 
-  const splitBox = showCaptions
-    ? LAYOUT_BOX.split
-    : { ...LAYOUT_BOX.split, top: 985, height: 845, radius: 34 };
-  const fromBox = prevLayout === "split" ? splitBox : LAYOUT_BOX[prevLayout];
-  const toBox = currLayout === "split" ? splitBox : LAYOUT_BOX[currLayout];
+  const fromBox = getBoxSpec(prevLayout, width, height, showCaptions);
+  const toBox = getBoxSpec(currLayout, width, height, showCaptions);
 
   const fadeOnlyVideo = prevLayout === "full_graphic" || currLayout === "full_graphic";
   const staticBox = prevLayout === "full_graphic" ? toBox : fromBox;
@@ -234,67 +300,155 @@ export const ReelVideo: React.FC<ReelProps> = ({
   const vBorder = fadeOnlyVideo ? staticBox.border : interpolate(morphT, [0, 1], [fromBox.border, toBox.border]);
   const bgOpacity = interpolate(morphT, [0, 1], [fromBox.bgOpacity, toBox.bgOpacity]);
   const vOpacity = interpolate(morphT, [0, 1], [fromBox.videoOpacity, toBox.videoOpacity]);
+  const targetFaceX = interpolate(morphT, [0, 1], [fromBox.targetFaceX, toBox.targetFaceX]);
   const targetFaceY = interpolate(morphT, [0, 1], [fromBox.targetFaceY, toBox.targetFaceY]);
   const baseExtraScale = interpolate(morphT, [0, 1], [fromBox.extraScale, toBox.extraScale]);
 
   let zoomScale = 1;
   if (currLayout === "full") {
-    const zProg = anim(localFrame, 0, sceneFrames, "inOut");
-    if (currScene.zoom === "in") zoomScale = interpolate(zProg, [0, 1], [1.0, 1.07]);
-    else if (currScene.zoom === "out") zoomScale = interpolate(zProg, [0, 1], [1.07, 1.0]);
+    const zProg = anim(localFrame, 0, Math.max(2, sceneFrames), "inOut");
+    if (currScene.zoom === "in") zoomScale = interpolate(zProg, [0, 1], [1.0, 1.06]);
+    else if (currScene.zoom === "out") zoomScale = interpolate(zProg, [0, 1], [1.06, 1.0]);
   }
   const finalVideoScale = baseExtraScale * zoomScale;
 
-  // Dynamic per-scene face centering with smooth pan between scenes
+  // Dynamic per-scene face tracking & smooth pan between scenes
   const prevAnchor = prevScene?.faceAnchor || faceAnchor;
   const currAnchor = currScene?.faceAnchor || faceAnchor;
   const panT = anim(localFrame, 0, Math.max(10, Math.min(18, Math.floor(sceneFrames * 0.2))), "inOut");
   const activeFaceX = prevScene ? interpolate(panT, [0, 1], [prevAnchor.x, currAnchor.x]) : currAnchor.x;
   const activeFaceY = prevScene ? interpolate(panT, [0, 1], [prevAnchor.y, currAnchor.y]) : currAnchor.y;
 
+  // Speaker-aware auto card placement for 16:9 side_card (Omar Maher floating glass style)
+  const rawSide = currScene?.card_side || "auto";
+  const cardSide: "left" | "right" =
+    rawSide === "left" || rawSide === "right" ? rawSide : activeFaceX < 44 ? "right" : "left";
+
+  const sideCardActive = isWide && currLayout === "side_card";
+  const wasSideCard = isWide && prevLayout === "side_card";
+  const sideShiftProgress = sideCardActive ? (wasSideCard ? 1 : morphT) : wasSideCard ? 1 - morphT : 0;
+
+  // Smoothly pan the speaker opposite the floating card in 16:9
+  const idealSpeakerShift =
+    cardSide === "left"
+      ? Math.max(6, Math.min(20, (71 - activeFaceX) * 0.72))
+      : -Math.max(6, Math.min(20, (activeFaceX - 29) * 0.72));
+  const videoShiftXPct = sideShiftProgress * idealSpeakerShift;
+
   const objPos = computeObjectPosition(
     vWidth, vHeight, sourceWidth, sourceHeight,
-    activeFaceX ?? 50, activeFaceY ?? 42, targetFaceY
+    activeFaceX ?? 50, activeFaceY ?? 42, targetFaceX, targetFaceY
   );
+
+  // Seamless directional feather mask when side_card is active in 16:9
+  const videoMask =
+    sideShiftProgress > 0.05
+      ? cardSide === "left"
+        ? `linear-gradient(to right, transparent 0%, rgba(0,0,0,0.18) 28%, black 56%, black 100%)`
+        : `linear-gradient(to left, transparent 0%, rgba(0,0,0,0.18) 28%, black 56%, black 100%)`
+      : undefined;
 
   // Zero blank-gap stage envelope across consecutive visual scenes
   const isVisualScene = currLayout !== "full";
   const hasNext = sceneIdx < normalizedScenes.length - 1;
   const nextIsVisual = hasNext && getLayout(normalizedScenes[sceneIdx + 1]) !== "full";
   const stageInStart = layoutChanged && prevLayout === "full" ? Math.round(transFrames * 0.15) : 0;
-  const stageIn = anim(localFrame, stageInStart, stageInStart + 6, "out");
+  const stageIn = anim(localFrame, stageInStart, stageInStart + 7, "out");
   const fadeOutFrames = nextIsVisual ? 3 : 6;
   const stageOut = hasNext
-    ? 1 - anim(localFrame, Math.max(stageInStart + 12, sceneFrames - fadeOutFrames), sceneFrames, "inOut")
+    ? 1 - anim(localFrame, Math.max(stageInStart + 12, sceneFrames - fadeOutFrames), Math.max(stageInStart + 14, sceneFrames), "inOut")
     : 1;
   const stageOpacity = isVisualScene ? Math.max(0, Math.min(1, stageIn * stageOut)) : 0;
 
-  const stageTop = currLayout === "split" ? 72 : currLayout === "full_graphic" ? 130 : 455;
-  const stageBottom = currLayout === "split" ? 950 : currLayout === "full_graphic" ? 360 : 370;
+  // Proportional stage bounds for both 16:9 and 9:16
+  let stageStyle: React.CSSProperties;
+  if (isWide) {
+    if (currLayout === "side_card") {
+      stageStyle = {
+        position: "absolute",
+        top: 64,
+        bottom: 64,
+        left: cardSide === "left" ? 60 : undefined,
+        right: cardSide === "right" ? 60 : undefined,
+        width: Math.round(width * 0.50),
+        background: "linear-gradient(155deg, rgba(11, 18, 34, 0.84) 0%, rgba(7, 11, 22, 0.90) 100%)",
+        backdropFilter: "blur(22px)",
+        WebkitBackdropFilter: "blur(22px)",
+        border: `1.5px solid ${activePalette.accent}52`,
+        borderRadius: 34,
+        padding: "30px 36px",
+        boxShadow: `0 28px 80px rgba(0, 0, 0, 0.55), 0 0 42px ${activePalette.accent}1f`,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: stageOpacity,
+        transform: `translateX(${range(stageIn, cardSide === "left" ? -34 : 34, 0)}px)`,
+        zIndex: 25,
+        boxSizing: "border-box",
+      };
+    } else if (currLayout === "split") {
+      stageStyle = {
+        position: "absolute",
+        top: 76, bottom: 76, left: 60, right: Math.round(width * 0.42) + 92,
+        display: "flex", alignItems: "center", justifyContent: "center",
+        opacity: stageOpacity, zIndex: 15,
+      };
+    } else if (currLayout === "pip") {
+      stageStyle = {
+        position: "absolute",
+        top: 72, bottom: 72, left: 96, right: 340,
+        display: "flex", alignItems: "center", justifyContent: "center",
+        opacity: stageOpacity, zIndex: 15,
+      };
+    } else {
+      stageStyle = {
+        position: "absolute",
+        top: 64, bottom: 64, left: 160, right: 160,
+        display: "flex", alignItems: "center", justifyContent: "center",
+        opacity: stageOpacity, zIndex: 15,
+      };
+    }
+  } else {
+    const sTop = currLayout === "split" || currLayout === "side_card" ? 72 : currLayout === "full_graphic" ? 130 : 455;
+    const sBot = currLayout === "split" || currLayout === "side_card" ? 965 : currLayout === "full_graphic" ? 360 : 370;
+    const glassWrap: React.CSSProperties =
+      currLayout === "side_card"
+        ? {
+            background: "linear-gradient(155deg, rgba(11, 18, 34, 0.86) 0%, rgba(7, 11, 22, 0.92) 100%)",
+            border: `1.5px solid ${activePalette.accent}52`,
+            borderRadius: 32,
+            padding: "24px 22px",
+            boxShadow: `0 22px 58px rgba(0, 0, 0, 0.52), 0 0 32px ${activePalette.accent}20`,
+          }
+        : {};
+    stageStyle = {
+      position: "absolute",
+      top: sTop, bottom: sBot, left: 48, right: 48,
+      display: "flex", alignItems: "center", justifyContent: "center",
+      opacity: stageOpacity, zIndex: 15, boxSizing: "border-box",
+      ...glassWrap,
+    };
+  }
 
-  const driftX = Math.sin(frame / 42) * 26;
-  const driftY = Math.cos(frame / 50) * 20;
+  const driftX = Math.sin(frame / 42) * 28;
+  const driftY = Math.cos(frame / 50) * 22;
 
-  // Memoized Smart Captions
   const chunks = useMemo(() => (showCaptions ? buildCaptionChunks(words) : []), [showCaptions, words]);
   let currentChunk: WordItem[] = [];
   if (showCaptions && chunks.length > 0) {
     const exact = chunks.find((c) => currentSec >= c[0].start - 0.05 && currentSec <= c[c.length - 1].end + 0.18);
-    if (exact) {
-      currentChunk = exact;
-    } else {
+    if (exact) currentChunk = exact;
+    else {
       const prev = [...chunks].reverse().find((c) => currentSec >= c[0].start);
-      if (prev && currentSec - prev[prev.length - 1].end < 0.7) {
-        currentChunk = prev;
-      }
+      if (prev && currentSec - prev[prev.length - 1].end < 0.7) currentChunk = prev;
     }
   }
   const keywordSet = useMemo(() => new Set(keywords.map((k) => k.toLowerCase())), [keywords]);
   const captionOverBg = currLayout !== "full" && bgOpacity > 0.55;
-  const captionBottom = currLayout === "split" ? 115 : 195;
+  const captionBottom = isWide ? 48 : currLayout === "split" ? 115 : 195;
 
   return (
-    <AbsoluteFill style={{ backgroundColor: palette.bgFlat, fontFamily: ARABIC_FONT }}>
+    <AbsoluteFill style={{ backgroundColor: activePalette.bgFlat, fontFamily: ARABIC_FONT }}>
       <style>{`
         @font-face {
           font-family: 'Noto Sans Arabic';
@@ -310,76 +464,82 @@ export const ReelVideo: React.FC<ReelProps> = ({
         }
       `}</style>
 
-      {bgmFile ? (
-        <Audio
-          src={staticFile(bgmFile)}
-          volume={(f) => computeBgmVolume(f / fps, words)}
-          loop
-        />
-      ) : null}
-      {sfxFile ? <Audio src={staticFile(sfxFile)} volume={0.75} /> : null}
+      {bgmFile ? <Audio src={staticFile(bgmFile)} volume={(f) => computeBgmVolume(f / fps, words)} loop /> : null}
+      {sfxFile ? <Audio src={staticFile(sfxFile)} volume={0.72} /> : null}
 
-      {/* Studio Background */}
-      <AbsoluteFill style={{ opacity: bgOpacity, background: palette.bg }}>
+      {/* Dynamic Ambient Studio Background */}
+      <AbsoluteFill style={{ opacity: sideShiftProgress > 0.01 ? Math.max(bgOpacity, sideShiftProgress) : bgOpacity, background: activePalette.bg }}>
         <div
           style={{
-            position: "absolute", top: 160 + driftY, left: -130 + driftX,
-            width: 480, height: 480, borderRadius: "50%",
-            background: palette.accentSoft, filter: "blur(72px)",
-            opacity: palette.isDark ? 0.65 : 0.75,
+            position: "absolute", top: 140 + driftY, left: -120 + driftX,
+            width: isWide ? 620 : 480, height: isWide ? 620 : 480, borderRadius: "50%",
+            background: activePalette.accentSoft, filter: "blur(84px)",
+            opacity: activePalette.isDark ? 0.65 : 0.75,
           }}
         />
         <div
           style={{
-            position: "absolute", bottom: 240 - driftY, right: -120 - driftX,
-            width: 420, height: 420, borderRadius: "50%",
-            background: palette.accent2, filter: "blur(95px)",
-            opacity: palette.isDark ? 0.2 : 0.14,
+            position: "absolute", bottom: 160 - driftY, right: -100 - driftX,
+            width: isWide ? 540 : 420, height: isWide ? 540 : 420, borderRadius: "50%",
+            background: activePalette.accent2, filter: "blur(100px)",
+            opacity: activePalette.isDark ? 0.22 : 0.14,
           }}
         />
-        <AbsoluteFill
-          style={{
-            backgroundImage: palette.isDark
-              ? "linear-gradient(rgba(148,163,184,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.06) 1px, transparent 1px)"
-              : "radial-gradient(rgba(15,23,42,0.08) 1.5px, transparent 1.5px)",
-            backgroundSize: palette.isDark ? "56px 56px" : "38px 38px",
-          }}
-        />
+        {ambientStyle === "mesh" ? (
+          <AbsoluteFill
+            style={{
+              background: `radial-gradient(circle at ${22 + driftX * 0.15}% ${30 + driftY * 0.15}%, ${activePalette.accent}22, transparent 48%), radial-gradient(circle at ${78 - driftX * 0.15}% ${72 - driftY * 0.15}%, ${activePalette.accent2}1e, transparent 46%)`,
+            }}
+          />
+        ) : ambientStyle === "orbs" ? null : (
+          <AbsoluteFill
+            style={{
+              backgroundImage:
+                ambientStyle === "dots"
+                  ? "radial-gradient(rgba(148,163,184,0.16) 1.5px, transparent 1.5px)"
+                  : "linear-gradient(rgba(148,163,184,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.06) 1px, transparent 1px)",
+              backgroundSize: ambientStyle === "dots" ? "36px 36px" : "56px 56px",
+            }}
+          />
+        )}
       </AbsoluteFill>
 
-      {/* Subtle Brand Handle Watermark (when brand.json sets handle) */}
+      {/* Subtle Brand Handle Watermark */}
       {brandHandle ? (
         <div
           dir="ltr"
           style={{
             position: "absolute",
-            top: 28,
-            left: 52,
+            top: isWide ? 24 : 28,
+            left: isWide && sideCardActive && cardSide === "left" ? undefined : 46,
+            right: isWide && sideCardActive && cardSide === "left" ? 46 : undefined,
             zIndex: 35,
             fontFamily: LATIN_FONT,
-            fontSize: 22,
+            fontSize: isWide ? 20 : 22,
             fontWeight: 800,
             letterSpacing: "0.02em",
-            color: palette.text,
-            background: "rgba(7, 11, 20, 0.52)",
-            border: `1px solid ${palette.cardBorder}`,
+            color: activePalette.text,
+            background: "rgba(7, 11, 20, 0.56)",
+            border: `1px solid ${activePalette.cardBorder}`,
             padding: "6px 16px",
             borderRadius: 999,
-            opacity: 0.78,
+            opacity: 0.82,
           }}
         >
           {brandHandle}
         </div>
       ) : null}
 
-      {/* Main Presenter Video with Dynamic Per-Scene Face Framing */}
+      {/* Main Presenter Video (Seamless Masked Shift in 16:9 side_card / Framed in PiP & Split) */}
       <div
         style={{
           position: "absolute",
           top: vTop, right: vRight, width: vWidth, height: vHeight,
           borderRadius: vRadius, overflow: "hidden", opacity: vOpacity,
-          border: vBorder > 0.5 ? `${vBorder}px solid ${palette.isDark ? "rgba(255,255,255,0.22)" : "#ffffff"}` : "none",
-          boxShadow: bgOpacity > 0.05 ? `0 24px 60px rgba(0, 0, 0, ${palette.isDark ? 0.5 : 0.16 * bgOpacity})` : "none",
+          border: vBorder > 0.5 ? `${vBorder}px solid ${activePalette.isDark ? "rgba(255,255,255,0.22)" : "#ffffff"}` : "none",
+          boxShadow: !sideCardActive && bgOpacity > 0.05 ? `0 24px 60px rgba(0, 0, 0, 0.45)` : "none",
+          WebkitMaskImage: videoMask,
+          maskImage: videoMask,
           zIndex: 20,
         }}
       >
@@ -389,50 +549,46 @@ export const ReelVideo: React.FC<ReelProps> = ({
             style={{
               width: "100%", height: "100%", objectFit: "cover",
               objectPosition: objPos,
-              transform: `scale(${finalVideoScale})`,
-              transformOrigin: `50% ${targetFaceY}%`,
+              transform: `translateX(${videoShiftXPct}%) scale(${finalVideoScale})`,
+              transformOrigin: `${targetFaceX}% ${targetFaceY}%`,
             }}
           />
         </Sequence>
       </div>
 
-      {/* Deterministic Studio Motion Graphics Stage */}
+      {/* Motion Graphics Stage / Omar Maher Floating Glass Side Card */}
       {isVisualScene && stageOpacity > 0.01 && (
-        <div
-          style={{
-            position: "absolute",
-            top: stageTop, bottom: stageBottom, left: 56, right: 56,
-            display: "flex", alignItems: "center", justifyContent: "center",
-            opacity: stageOpacity, zIndex: 15,
-          }}
-        >
+        <div style={stageStyle}>
           <GeneratedScene
             scene={currScene}
             localFrame={Math.max(0, localFrame - stageInStart)}
             sceneFrames={sceneFrames}
             fps={fps}
-            palette={palette}
+            palette={activePalette}
+            isWide={isWide}
+            inSideCard={currLayout === "side_card"}
           />
         </div>
       )}
 
-      {/* Upgraded Word-by-Word Pill Captions (opt-in via --show-captions) */}
+      {/* Upgraded Word-by-Word Pill Captions */}
       {showCaptions && currentChunk.length > 0 && (
         <div
           dir="rtl"
           style={{
             position: "absolute",
-            bottom: captionBottom, left: 56, right: 56,
+            bottom: captionBottom,
+            left: isWide && sideCardActive && cardSide === "left" ? Math.round(width * 0.52) : 56,
+            right: isWide && sideCardActive && cardSide === "right" ? Math.round(width * 0.52) : 56,
             display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center",
-            columnGap: 12, rowGap: 10, zIndex: 30,
+            columnGap: 12, rowGap: 10, zIndex: 32,
           }}
         >
           {currentChunk.map((w, i) => {
             const isNow = currentSec >= w.start && currentSec <= w.end;
             const isKw = keywordSet.has(w.word.toLowerCase());
             const latin = isLatinToken(w.word);
-            const baseColor = captionOverBg ? palette.text : "#ffffff";
-
+            const baseColor = captionOverBg ? activePalette.text : "#ffffff";
             return (
               <span
                 key={`${w.start}-${i}`}
@@ -440,13 +596,13 @@ export const ReelVideo: React.FC<ReelProps> = ({
                 style={{
                   unicodeBidi: "isolate",
                   fontFamily: latin ? LATIN_FONT : ARABIC_FONT,
-                  fontSize: latin ? 42 : 46,
+                  fontSize: isWide ? 36 : latin ? 42 : 46,
                   fontWeight: 900,
                   lineHeight: 1.35,
-                  padding: isNow ? "4px 16px" : "4px 6px",
-                  borderRadius: 16,
-                  background: isNow ? palette.accent : captionOverBg ? "transparent" : "rgba(7, 11, 20, 0.55)",
-                  color: isNow ? "#070b14" : isKw ? palette.accent : baseColor,
+                  padding: isNow ? "4px 14px" : "4px 6px",
+                  borderRadius: 14,
+                  background: isNow ? activePalette.accent : captionOverBg ? "transparent" : "rgba(7, 11, 20, 0.58)",
+                  color: isNow ? "#070b14" : isKw ? activePalette.accent : baseColor,
                   textShadow: isNow || captionOverBg ? "none" : "0 4px 14px rgba(0, 0, 0, 0.55)",
                   transform: isNow ? "scale(1.06)" : "scale(1)",
                 }}
@@ -458,101 +614,57 @@ export const ReelVideo: React.FC<ReelProps> = ({
         </div>
       )}
 
-      {/* Studio Outro CTA Card (configured via brand.json) */}
+      {/* Dual-Aspect Brand Outro CTA Card */}
       {inOutro && outroAlpha > 0.01 && (
         <AbsoluteFill
           dir="rtl"
           style={{
-            background: palette.bg,
+            background: activePalette.bg,
             opacity: outroAlpha,
             zIndex: 45,
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
-            padding: "80px 72px",
-            gap: 34,
+            padding: isWide ? "60px 120px" : "80px 72px",
+            gap: isWide ? 24 : 34,
             fontFamily: ARABIC_FONT,
             boxSizing: "border-box",
           }}
         >
           <div
             style={{
-              width: 128,
-              height: 128,
-              borderRadius: 36,
-              background: `${palette.accent}22`,
-              border: `3px solid ${palette.accent}`,
+              width: isWide ? 104 : 128,
+              height: isWide ? 104 : 128,
+              borderRadius: isWide ? 28 : 36,
+              background: `${activePalette.accent}22`,
+              border: `3px solid ${activePalette.accent}`,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               transform: `scale(${range(anim(outroLocal, 0, 12, "out"), 0.82, 1)})`,
-              boxShadow: `0 0 60px ${palette.accent}44`,
+              boxShadow: `0 0 60px ${activePalette.accent}44`,
             }}
           >
-            <TechIcon name="cloud" color={palette.accent} size={66} />
+            <TechIcon name="cloud" color={activePalette.accent} size={isWide ? 54 : 66} />
           </div>
-
           {brandHandle ? (
-            <div
-              dir="ltr"
-              style={{
-                fontFamily: LATIN_FONT,
-                fontSize: 42,
-                fontWeight: 900,
-                color: palette.accent,
-                background: `${palette.accent}18`,
-                border: `2px solid ${palette.accent}66`,
-                padding: "12px 34px",
-                borderRadius: 999,
-              }}
-            >
+            <div dir="ltr" style={{ fontFamily: LATIN_FONT, fontSize: isWide ? 34 : 42, fontWeight: 900, color: activePalette.accent, background: `${activePalette.accent}18`, border: `2px solid ${activePalette.accent}66`, padding: "10px 30px", borderRadius: 999 }}>
               {brandHandle}
             </div>
           ) : null}
-
           {outro?.headline && (
-            <div
-              style={{
-                fontSize: 54,
-                fontWeight: 900,
-                color: palette.text,
-                textAlign: "center",
-                lineHeight: 1.3,
-              }}
-            >
+            <div style={{ fontSize: isWide ? 48 : 54, fontWeight: 900, color: activePalette.text, textAlign: "center", lineHeight: 1.3 }}>
               {outro.headline}
             </div>
           )}
-
           {outro?.subtext && (
-            <div
-              style={{
-                fontSize: 34,
-                fontWeight: 700,
-                color: palette.muted,
-                textAlign: "center",
-                lineHeight: 1.4,
-              }}
-            >
+            <div style={{ fontSize: isWide ? 28 : 34, fontWeight: 700, color: activePalette.muted, textAlign: "center", lineHeight: 1.4 }}>
               {outro.subtext}
             </div>
           )}
-
           {outro?.cta && (
-            <div
-              style={{
-                marginTop: 12,
-                fontSize: 36,
-                fontWeight: 900,
-                color: "#070b14",
-                background: palette.accent,
-                padding: "18px 46px",
-                borderRadius: 999,
-                boxShadow: `0 18px 42px ${palette.accent}55`,
-                transform: `scale(${range(anim(outroLocal, 4, 16, "out"), 0.88, 1)})`,
-              }}
-            >
+            <div style={{ marginTop: 8, fontSize: isWide ? 30 : 36, fontWeight: 900, color: "#070b14", background: activePalette.accent, padding: "16px 42px", borderRadius: 999, boxShadow: `0 18px 42px ${activePalette.accent}55`, transform: `scale(${range(anim(outroLocal, 4, 16, "out"), 0.88, 1)})` }}>
               {outro.cta}
             </div>
           )}
