@@ -12,7 +12,7 @@ def generate_text(prompt: str, temperature: float = 0.2, preferred_model: str = 
         raise RuntimeError("GEMINI_API_KEY not found. Run `nova setup` first.")
 
     models = []
-    for m in (preferred_model, default_model, "gemini-2.5-flash", "gemini-2.0-flash"):
+    for m in (preferred_model, default_model, "gemini-2.5-flash", "gemini-2.5-flash-lite"):
         if m and m not in models:
             models.append(m)
 

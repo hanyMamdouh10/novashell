@@ -382,7 +382,7 @@ def _llm_text_call(prompt: str, temperature: float = 0.25, json_mode: bool = Fal
     preferred = os.environ.get("GEMINI_STUDIO_MODEL", "gemini-2.5-flash").strip()
     if api_key:
         models = []
-        for m in (preferred, "gemini-2.5-flash", "gemini-2.0-flash"):
+        for m in (preferred, "gemini-2.5-flash", "gemini-2.5-flash-lite"):
             if m and m not in models:
                 models.append(m)
         last_err: Exception | str = ""
@@ -1237,7 +1237,7 @@ def _direct_bespoke_plan(
    - `architecture_flow`: مخطط معماري أو مسار بيانات (مثل Client -> API -> Server -> DB) مع 2–4 عُقد في `cards` (title, subtitle, badge مثل HTTPS/SQL/Kernel, icon, tone).
    - `code_terminal`: عند ذكر أمر Terminal أو كود أو Config حقيقي (`code_lines`: 2–6 أسطر قصيرة واضحة، `subtitle`: اسم الملف أو bash).
    - `stat_hero`: عند ذكر **رقم حقيقي صريح** في الصوت فقط (`stat_value` مثل "99.9%" أو "3x"، `stat_unit`، `elements`).
-   - `status_focus`: التركيز على حالة أو فكرة (`gauge_label`, `gauge_caption`, `gauge_level`, `elements`, `footer_note`).
+   - `status_focus`: التركيز على حالة أو فكرة (`gauge_label` كلمة واحدة، `gauge_caption` كلمة أو كلمتان قصيرتان فقط، `gauge_level`, `elements`, `footer_note`).
    - `steps_flow`: خطوات متسلسلة (2–4 عناصر داخل `cards`).
    - `concept_grid`: شبكة مفاهيم (2–4 عناصر داخل `cards`).
 5. **الإيقاع:** كل مشهد بين 2.5 و6.5 ثوانٍ. الأيقونات المسموحة: `wifi|video|zap|cloud|shield|db|net|code|chart|layer|server`.
