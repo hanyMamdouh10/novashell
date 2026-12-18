@@ -1,5 +1,6 @@
 import React from "react";
 import { Img, staticFile } from "remotion";
+import { SmartTechIcon, detectTechBrand } from "./TechBrandIcons";
 import {
   DynamicPalette,
   ARABIC_FONT,
@@ -55,6 +56,7 @@ export interface StudioSceneData {
     | "architecture_flow"
     | "stat_hero"
     | "image_showcase"
+    | "screen_spotlight"
     | "roadmap_path";
   zone?: SafeZone;
   camera?: "wide" | "punch_in" | "slow_in" | "slow_out";
@@ -75,6 +77,7 @@ export interface StudioSceneData {
   code_lines?: string[];
   image?: string;
   image_caption?: string;
+  focus_box?: { x: number; y: number; w: number; h: number };
   cards?: StudioCardItem[];
   elements?: string[];
   step_times?: number[];
@@ -174,7 +177,7 @@ const HeaderBar: React.FC<{
       {title && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: compact ? 12 : 16, width: "100%" }}>
           <div style={{ width: compact || isWide ? 52 : 66, height: compact || isWide ? 52 : 66, borderRadius: compact || isWide ? 15 : 19, background: `${color}22`, border: `2px solid ${color}66`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-            <TechIcon name={icon || "layer"} color={color} size={compact || isWide ? 28 : 36} />
+            <SmartTechIcon name={icon || "layer"} textHint={title} color={color} size={compact || isWide ? 30 : 38} />
           </div>
           <div style={{ fontSize: compact ? 34 : isWide ? 38 : 44, fontWeight: 900, color: palette.text, lineHeight: 1.25, textAlign: "center" }}>
             <MixedText text={title} accentLatin={color} />
@@ -383,6 +386,11 @@ export const StudioScene: React.FC<StudioSceneProps> = ({
             flexShrink: 0,
           }}
         />
+        {detectTechBrand(`${scene.title || ""} ${scene.subtitle || ""}`, scene.icon) && (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <SmartTechIcon name={scene.icon} textHint={`${scene.title || ""} ${scene.subtitle || ""}`} color={toneColor} size={isWide ? 42 : 46} />
+          </div>
+        )}
         <div
           style={{
             display: "flex",
@@ -554,7 +562,7 @@ export const StudioScene: React.FC<StudioSceneProps> = ({
               <div key={i} style={{ position: "absolute", left: `${(nx / vw) * 100}%`, top: `${(ny / vh) * 100}%`, transform: "translate(-50%, -50%)", display: "flex", flexDirection: "column", alignItems: "center", width: useTwoColVertical ? "44%" : n <= 2 ? "44%" : "31%", pointerEvents: "none" }}>
                 <div style={{ position: "relative", width: nodeDia, height: nodeDia, borderRadius: "50%", background: reached ? `radial-gradient(circle at 35% 30%, ${nColor}38, rgba(10,17,32,0.96) 72%)` : "rgba(15,23,42,0.88)", border: `${isActive ? 3.5 : 2.5}px solid ${reached ? nColor : "rgba(148,163,184,0.28)"}`, boxShadow: isActive ? `0 0 ${24 + pulse * 18}px ${nColor}aa, inset 0 0 18px ${nColor}44` : reached ? `0 0 14px ${nColor}44` : "0 8px 22px rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", transform: `scale(${isActive ? range(popP, 0.9, 1.12) : reached ? 1.0 : 0.92})`, opacity: reached ? 1 : 0.44 }}>
                   {isActive && <div style={{ position: "absolute", inset: -10 - pulse * 6, borderRadius: "50%", border: `2px solid ${nColor}`, opacity: 0.45 * (1 - pulse * 0.55) }} />}
-                  <TechIcon name={item.icon || "layer"} color={reached ? nColor : "#64748b"} size={Math.round(nodeDia * 0.48)} />
+                  <SmartTechIcon name={item.icon || "layer"} textHint={item.title} color={reached ? nColor : "#64748b"} size={Math.round(nodeDia * 0.50)} />
                   <div dir="ltr" style={{ position: "absolute", top: -7, right: -6, width: 26, height: 26, borderRadius: "50%", background: reached ? nColor : "#334155", color: reached ? "#070b14" : "#cbd5e1", fontFamily: LATIN_FONT, fontSize: 15, fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", border: "2px solid #070b14" }}>{i + 1}</div>
                 </div>
                 <div style={{ position: "absolute", top: nodeDia + 10, width: "100%", textAlign: "center", opacity: reached ? 1 : 0.46, display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
@@ -568,6 +576,57 @@ export const StudioScene: React.FC<StudioSceneProps> = ({
           })}
         </div>
         <FooterBanner text={scene.footer_note} color={toneColor} palette={palette} compact={compact} isWide={isWide} highlight />
+      </div>
+    );
+  }
+
+  // 2B) SCREEN_SPOTLIGHT — Dynamic Zoom & Highlight Box over Screenshots/Console
+  if (template === "screen_spotlight" && scene.image) {
+    const fb = scene.focus_box || { x: 25, y: 25, w: 50, h: 32 };
+    const fx = Math.max(5, Math.min(85, Number(fb.x) || 25));
+    const fy = Math.max(5, Math.min(85, Number(fb.y) || 25));
+    const fw = Math.max(12, Math.min(90, Number(fb.w) || 50));
+    const fh = Math.max(12, Math.min(90, Number(fb.h) || 32));
+    const cx = fx + fw / 2;
+    const cy = fy + fh / 2;
+    const zoomP = safeAnim(localFrame, 6, Math.min(28, Math.max(14, sceneFrames - 8)), "inOut");
+    const zoomScale = range(zoomP, 1.0, 1.42);
+    const imgH = inSideCard ? 440 : isWide ? 540 : compact ? 490 : isFullGraphic ? 880 : 650;
+
+    return (
+      <div dir="rtl" style={wrapStyle}>
+        <HeaderBar title={scene.title} badge={scene.progress_badge || "SPOTLIGHT"} icon={scene.icon || "code"} color={toneColor} palette={palette} compact={compact} isWide={isWide} />
+        <div style={{ width: "100%", background: "#0b101b", border: `2px solid ${toneColor}77`, borderRadius: 24, overflow: "hidden", boxShadow: "0 24px 56px rgba(0,0,0,0.52)", boxSizing: "border-box" }}>
+          <div style={{ position: "relative", width: "100%", height: imgH, overflow: "hidden", background: "#070b14" }}>
+            <div
+              style={{
+                position: "relative",
+                width: "100%",
+                height: "100%",
+                transform: `scale(${zoomScale})`,
+                transformOrigin: `${cx}% ${cy}%`,
+              }}
+            >
+              <Img src={staticFile(scene.image)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+              {/* Dimming mask outside the spotlight box */}
+              <div
+                style={{
+                  position: "absolute",
+                  left: `${fx}%`,
+                  top: `${fy}%`,
+                  width: `${fw}%`,
+                  height: `${fh}%`,
+                  borderRadius: 12,
+                  border: `3px solid ${toneColor}`,
+                  boxShadow: `0 0 0 9999px rgba(7, 11, 20, ${0.58 * zoomP}), 0 0 28px ${toneColor}cc`,
+                  opacity: zoomP,
+                  boxSizing: "border-box",
+                }}
+              />
+            </div>
+          </div>
+        </div>
+        <FooterBanner text={scene.image_caption || scene.footer_note} color={toneColor} palette={palette} compact={compact} isWide={isWide} highlight />
       </div>
     );
   }
@@ -619,7 +678,7 @@ export const StudioScene: React.FC<StudioSceneProps> = ({
             return (
               <div key={idx} style={{ background: palette.cardBg, border: `2px solid ${cColor}66`, borderRadius: 24, padding: inSideCard || compact ? "22px 18px" : "32px 24px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "space-between", gap: inSideCard ? 14 : 20, boxShadow: "0 18px 40px rgba(0,0,0,0.36)", minHeight: inSideCard ? (card.subtitle || card.badge ? 255 : 195) : compact ? 340 : 420, boxSizing: "border-box" }}>
                 <div style={{ width: inSideCard ? 60 : 76, height: inSideCard ? 60 : 76, borderRadius: 18, background: `${cColor}20`, border: `2px solid ${cColor}55`, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                  <TechIcon name={card.icon || (idx === 0 ? "zap" : "chart")} color={cColor} size={inSideCard ? 32 : 42} />
+                  <SmartTechIcon name={card.icon || (idx === 0 ? "zap" : "chart")} textHint={card.title} color={cColor} size={inSideCard ? 36 : 44} />
                 </div>
                 <div style={{ textAlign: "center", display: "flex", flexDirection: "column", gap: 6 }}>
                   <div style={{ fontSize: inSideCard ? 28 : compact ? 31 : 36, fontWeight: 900, color: palette.text, lineHeight: 1.28 }}><MixedText text={card.title || ""} accentLatin={cColor} /></div>
@@ -700,7 +759,7 @@ export const StudioScene: React.FC<StudioSceneProps> = ({
               <React.Fragment key={idx}>
                 <div style={{ width: "100%", background: palette.cardBg, border: `2px solid ${nodeP > 0.3 ? `${nColor}88` : palette.cardBorder}`, borderRadius: 22, padding: inSideCard || compact ? "14px 20px" : "22px 28px", display: "flex", alignItems: "center", gap: 16, boxShadow: nodeP > 0.5 ? `0 12px 30px ${nColor}22` : "0 10px 24px rgba(0,0,0,0.3)", opacity: Math.max(idx === 0 ? 1 : 0.32, nodeP), transform: `translateY(${range(nodeP, 10, 0)}px)`, boxSizing: "border-box" }}>
                   <div style={{ width: inSideCard ? 50 : 60, height: inSideCard ? 50 : 60, borderRadius: 15, background: `${nColor}22`, border: `2px solid ${nColor}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                    <TechIcon name={node.icon || "server"} color={nColor} size={inSideCard ? 28 : 34} />
+                    <SmartTechIcon name={node.icon || "server"} textHint={node.title} color={nColor} size={inSideCard ? 30 : 36} />
                   </div>
                   <div style={{ flex: 1 }}>
                     <div style={{ fontSize: inSideCard ? 26 : 32, fontWeight: 900, color: palette.text, lineHeight: 1.25 }}><MixedText text={node.title || ""} accentLatin={nColor} /></div>
@@ -829,7 +888,7 @@ export const StudioScene: React.FC<StudioSceneProps> = ({
           const p = safeAnim(localFrame, idx * 4, idx * 4 + 10, "out");
           return (
             <div key={idx} style={{ background: palette.cardBg, border: `2px solid ${cColor}55`, borderRadius: 24, padding: inSideCard || compact ? "20px 16px" : "28px 22px", display: "flex", flexDirection: "column", alignItems: "center", gap: 12, textAlign: "center", opacity: Math.max(0.85, p), transform: `scale(${range(p, 0.96, 1)})`, boxSizing: "border-box" }}>
-              <div style={{ width: inSideCard ? 56 : 66, height: inSideCard ? 56 : 66, borderRadius: 16, background: `${cColor}20`, display: "flex", alignItems: "center", justifyContent: "center" }}><TechIcon name={item.icon || "layer"} color={cColor} size={inSideCard ? 30 : 36} /></div>
+              <div style={{ width: inSideCard ? 56 : 66, height: inSideCard ? 56 : 66, borderRadius: 16, background: `${cColor}20`, display: "flex", alignItems: "center", justifyContent: "center" }}><SmartTechIcon name={item.icon || "layer"} textHint={item.title} color={cColor} size={inSideCard ? 32 : 38} /></div>
               <div style={{ fontSize: inSideCard ? 25 : 30, fontWeight: 900, color: palette.text, lineHeight: 1.28 }}><MixedText text={item.title || ""} accentLatin={cColor} /></div>
               {item.subtitle && <div style={{ fontSize: inSideCard ? 19 : 23, fontWeight: 700, color: "#cbd5e1" }}><MixedText text={item.subtitle} accentLatin={cColor} /></div>}
             </div>

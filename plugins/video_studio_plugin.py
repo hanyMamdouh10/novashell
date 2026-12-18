@@ -41,6 +41,9 @@ def video_studio_create_reel(
     auto_clip: bool = False,
     auto_clip_count: int = 1,
     assets: list[str] | None = None,
+    clean_takes: bool = False,
+    export_both: bool = False,
+    enable_package: bool = True,
 ) -> dict:
     """NovaShell Video Studio v7.0: Spatial Frame Analyzer (Vision safe zones), independent A-Roll camera punch-in track, box-free kinetic stamps & lower-thirds, word-locked timing, 9 structured templates, and director style presets (auto, omar_maher, ali_abdaal, fireship, minimal)."""
     py = _studio_python()
@@ -67,6 +70,9 @@ def video_studio_create_reel(
             "--plan-only" if plan_only else "--no-plan-only",
             "--auto-clip" if auto_clip else "--no-auto-clip",
             "--auto-clip-count", str(max(1, int(auto_clip_count))),
+            "--clean-takes" if clean_takes else "--no-clean-takes",
+            "--export-both" if export_both else "--no-export-both",
+            "--package" if enable_package else "--no-package",
         ]
         if assets:
             cmd += ["--assets", *assets]
@@ -91,4 +97,5 @@ def video_studio_create_reel(
         show_captions=show_captions, enable_sfx=enable_sfx, enable_outro=enable_outro,
         fps=fps, force_rebuild=force_rebuild, rerender_only=rerender_only,
         plan_only=plan_only, auto_clip=auto_clip, auto_clip_count=auto_clip_count, assets=assets,
+        clean_takes=clean_takes, export_both=export_both, enable_package=enable_package,
     )

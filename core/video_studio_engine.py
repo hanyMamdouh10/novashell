@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-NovaShell Video Studio Engine v7.0 — Human-Editor Timeline Architecture
+NovaShell Video Studio Engine v8.0 — Human-Editor Timeline Architecture
 - Layer 1: Spatial Frame Analyzer (Vision pass: obstacles, safe zones, harmonious accents)
 - Layer 2: Independent A-Roll Camera Track (wide / instant punch_in / slow_in / slow_out)
 - Layer 3: Box-Free Visual Language (kinetic_stamp, lower_third_note) + 9 structured templates
@@ -36,6 +36,8 @@ if str(_NOVA_HOME) not in sys.path:
     sys.path.insert(0, str(_NOVA_HOME))
 
 from core.spatial_analyzer import analyze_frame_space
+from core.take_cleaner import detect_bad_takes, apply_take_cuts
+from core.packaging_engine import generate_publish_package
 
 STUDIO_DIR = _NOVA_HOME / "video_studio"
 PUBLIC_DIR = STUDIO_DIR / "public"
@@ -110,7 +112,7 @@ _VALID_LAYOUTS = {"full", "stamp", "lower_third", "callout", "pip", "split", "fu
 _VALID_TEMPLATES = {
     "none", "kinetic_stamp", "lower_third_note", "kinetic_callout", "compare",
     "status_focus", "steps_flow", "concept_grid", "code_terminal",
-    "architecture_flow", "stat_hero", "image_showcase", "roadmap_path",
+    "architecture_flow", "stat_hero", "image_showcase", "screen_spotlight", "roadmap_path",
 }
 _VALID_ZONES = {"top_left", "top_right", "bottom_left", "bottom_right", "left_mid", "right_mid", "center_lower"}
 
@@ -179,7 +181,7 @@ class SceneModel(BaseModel):
     template: Literal[
         "none", "kinetic_stamp", "lower_third_note", "kinetic_callout", "compare",
         "status_focus", "steps_flow", "concept_grid", "code_terminal",
-        "architecture_flow", "stat_hero", "image_showcase", "roadmap_path",
+        "architecture_flow", "stat_hero", "image_showcase", "screen_spotlight", "roadmap_path",
     ] = "none"
     zone: Literal["top_left", "top_right", "bottom_left", "bottom_right", "left_mid", "right_mid", "center_lower"] | None = None
     camera: Literal["wide", "punch_in", "slow_in", "slow_out"] = "wide"
@@ -203,6 +205,7 @@ class SceneModel(BaseModel):
     stat_unit: str = ""
     code_lines: list[str] = Field(default_factory=list)
     image: str = ""
+    focus_box: dict[str, float] | None = None
     cards: list[CardModel] = Field(default_factory=list)
     elements: list[str] = Field(default_factory=list)
     step_times: list[float] = Field(default_factory=list)
@@ -1637,7 +1640,8 @@ def render_reel(
     show_captions: bool = False, enable_sfx: bool = True, fps: int = 30, crf: int = 18,
     force_rebuild: bool = False, rerender_only: bool = False, plan_only: bool = False,
     auto_clip: bool = False, auto_clip_count: int = 1, assets: list[str] | None = None,
-    enable_outro: bool = True,
+    enable_outro: bool = True, clean_takes: bool = False, export_both: bool = False,
+    enable_package: bool = True,
 ) -> dict[str, Any]:
     if not (STUDIO_DIR / "node_modules/remotion").exists():
         return {"status": "error", "message": f"Remotion not installed in {STUDIO_DIR}"}
@@ -1664,6 +1668,35 @@ def render_reel(
         if len(clips) > 1 or clips[0] != video:
             results = [render_reel(str(cp), language, whisper_model, style_note, brand_handle, aspect, ambient_style, density, director_style, enhance_audio, trim_silence, enable_judge, show_captions, enable_sfx, fps, crf, force_rebuild, False, plan_only, False, 1, assets, enable_outro) for cp in clips]
             return results[0] if len(results) == 1 else {"status": "ok", "mode": "auto_clip_batch", "clips": results}
+
+    if export_both:
+        _log("Dual-Export mode: rendering 16:9 (YouTube) and 9:16 (Reels) from shared cache...")
+        r_wide = render_reel(
+            str(video), language, whisper_model, style_note, brand_handle, "16:9",
+            ambient_style, density, director_style, enhance_audio, trim_silence,
+            enable_judge, show_captions, enable_sfx, fps, crf, force_rebuild,
+            False, plan_only, False, 1, assets, enable_outro, clean_takes, False, enable_package,
+        )
+        r_vert = render_reel(
+            str(video), language, whisper_model, style_note, brand_handle, "9:16",
+            ambient_style, density, director_style, enhance_audio, trim_silence,
+            enable_judge, show_captions, enable_sfx, fps, crf, False,
+            False, plan_only, False, 1, assets, enable_outro, False, False, False,
+        )
+        return {"status": "ok", "mode": "export_both", "wide_16x9": r_wide, "vertical_9x16": r_vert}
+
+    if clean_takes:
+        _log("Smart Take Cleaner enabled: scanning raw footage for false starts & retakes...")
+        raw_dur = float(_probe_video_meta(video, hw.ffprobe_bin)["duration"])
+        tc_words = _transcribe_words(video, hw, language, resolved_model)
+        tc_plan = detect_bad_takes(tc_words, raw_dur, aggressive=False)
+        if tc_plan.get("cuts"):
+            clean_out = video.with_name(f"{video.stem}_CLEAN.mp4")
+            _log(f"Removing {len(tc_plan['cuts'])} bad take(s) (saving {tc_plan['saved_sec']}s) -> {clean_out.name}")
+            if apply_take_cuts(video, clean_out, tc_plan["keep"], ffmpeg_bin=hw.ffmpeg_bin, use_nvenc=hw.nvenc_ok):
+                video = clean_out
+        else:
+            _log("Take Cleaner: footage is already clean (0 bad takes).")
 
     src_meta = _probe_video_meta(video, hw.ffprobe_bin)
     resolved_aspect = ("16:9" if src_meta["width"] > src_meta["height"] else "9:16") if aspect == "auto" else ("16:9" if aspect == "16:9" else "9:16")
@@ -1772,11 +1805,26 @@ def render_reel(
     _log(f"Rendering {props['durationInFrames']} frames ({out_w}x{out_h} @ {fps}fps) -> {out_video.name}...")
     subprocess.run([hw.npx_bin, "remotion", "render", "src/index.ts", "ReelVideo", str(out_video), f"--props={props_file}",
                     f"--concurrency={hw.remotion_concurrency}", "--codec=h264", "--pixel-format=yuv420p", f"--crf={crf}", "--audio-codec=aac"], cwd=str(STUDIO_DIR), check=True)
-    return {"status": "ok", "aspect": resolved_aspect, "director_style": plan.blueprint.director_style, "output_video": str(out_video), "duration_sec": round((video_frames + outro_frames) / fps, 2), "scenes_count": len(plan.scenes), "props_json": str(props_file)}
+    pkg_res: dict[str, str] = {}
+    if enable_package:
+        try:
+            pkg_res = generate_publish_package(
+                c_vid, out_video, heard or " ".join(w["word"] for w in words),
+                [s.model_dump() for s in plan.scenes], accent_hex=plan.palette.accent,
+            )
+        except Exception as e:
+            _log(f"Packaging skipped: {e}")
+
+    return {
+        "status": "ok", "aspect": resolved_aspect, "director_style": plan.blueprint.director_style,
+        "output_video": str(out_video), "duration_sec": round((video_frames + outro_frames) / fps, 2),
+        "scenes_count": len(plan.scenes), "props_json": str(props_file),
+        **({"package": pkg_res} if pkg_res else {}),
+    }
 
 
 def _build_cli() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="NovaShell Video Studio Engine v7.0")
+    p = argparse.ArgumentParser(description="NovaShell Video Studio Engine v8.0")
     p.add_argument("video_path", nargs="?", default="")
     p.add_argument("--language", default="ar")
     p.add_argument("--whisper-model", default="auto")
@@ -1800,6 +1848,9 @@ def _build_cli() -> argparse.ArgumentParser:
     p.add_argument("--auto-clip", default=False, action=argparse.BooleanOptionalAction)
     p.add_argument("--auto-clip-count", type=int, default=1)
     p.add_argument("--assets", nargs="*", default=[])
+    p.add_argument("--clean-takes", default=False, action=argparse.BooleanOptionalAction)
+    p.add_argument("--export-both", default=False, action=argparse.BooleanOptionalAction)
+    p.add_argument("--package", default=True, action=argparse.BooleanOptionalAction)
     p.add_argument("--probe-only", action="store_true")
     return p
 
@@ -1823,6 +1874,7 @@ if __name__ == "__main__":
             fps=args.fps, crf=args.crf, force_rebuild=args.force_rebuild,
             rerender_only=args.rerender_only, plan_only=args.plan_only,
             auto_clip=args.auto_clip, auto_clip_count=args.auto_clip_count, assets=args.assets,
+            clean_takes=args.clean_takes, export_both=args.export_both, enable_package=args.package,
         )
         print(RESULT_MARKER + json.dumps(res, ensure_ascii=False), flush=True)
     except Exception as exc:
