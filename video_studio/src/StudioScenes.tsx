@@ -325,7 +325,7 @@ export const StudioScene: React.FC<StudioSceneProps> = ({
             textShadow: `0 8px 28px rgba(0, 0, 0, 0.92), 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 38px ${toneColor}55`,
           }}
         >
-          <MixedText text={scene.title || ""} accentLatin={toneColor} />
+          <MixedText text={scene.title || ""} accentLatin="#ffffff" />
         </div>
 
         <div
@@ -403,7 +403,7 @@ export const StudioScene: React.FC<StudioSceneProps> = ({
               textShadow: "0 2px 10px rgba(0,0,0,0.8)",
             }}
           >
-            <MixedText text={scene.title || ""} accentLatin={toneColor} />
+            <MixedText text={scene.title || ""} accentLatin="#ffffff" />
           </div>
           {scene.subtitle && (
             <div style={{ fontSize: isWide ? 24 : 27, fontWeight: 700, color: "#e2e8f0", lineHeight: 1.25 }}>
@@ -617,7 +617,7 @@ export const StudioScene: React.FC<StudioSceneProps> = ({
             const badgeT = safeAnim(localFrame, idx === 0 ? 2 : 10, idx === 0 ? 12 : 20, "out");
             const badgeLatin = isPureLatin(card.badge || "");
             return (
-              <div key={idx} style={{ background: palette.cardBg, border: `2px solid ${cColor}66`, borderRadius: 24, padding: inSideCard || compact ? "22px 18px" : "32px 24px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "space-between", gap: inSideCard ? 14 : 20, boxShadow: "0 18px 40px rgba(0,0,0,0.36)", minHeight: inSideCard ? 280 : compact ? 370 : 450, boxSizing: "border-box" }}>
+              <div key={idx} style={{ background: palette.cardBg, border: `2px solid ${cColor}66`, borderRadius: 24, padding: inSideCard || compact ? "22px 18px" : "32px 24px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "space-between", gap: inSideCard ? 14 : 20, boxShadow: "0 18px 40px rgba(0,0,0,0.36)", minHeight: inSideCard ? (card.subtitle || card.badge ? 255 : 195) : compact ? 340 : 420, boxSizing: "border-box" }}>
                 <div style={{ width: inSideCard ? 60 : 76, height: inSideCard ? 60 : 76, borderRadius: 18, background: `${cColor}20`, border: `2px solid ${cColor}55`, display: "flex", alignItems: "center", justifyContent: "center" }}>
                   <TechIcon name={card.icon || (idx === 0 ? "zap" : "chart")} color={cColor} size={inSideCard ? 32 : 42} />
                 </div>

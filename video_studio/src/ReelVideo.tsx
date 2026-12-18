@@ -218,7 +218,7 @@ const getZoneStyle = (
 
   if (!isWide) {
     if (z === "bottom_left" || z === "bottom_right" || z === "center_lower") {
-      return { ...base, bottom: 230, left: 48, right: 48, justifyContent: "center" };
+      return { ...base, bottom: 350, left: 48, right: 48, justifyContent: "center" };
     }
     return { ...base, top: 136, left: 48, right: 48, justifyContent: "center" };
   }
@@ -419,11 +419,29 @@ export const ReelVideo: React.FC<ReelProps> = ({
   } else {
     const sTop = currLayout === "split" || currLayout === "side_card" ? 72 : currLayout === "full_graphic" ? 130 : 455;
     const sBot = currLayout === "split" || currLayout === "side_card" ? 965 : currLayout === "full_graphic" ? 360 : 370;
-    const glassWrap: React.CSSProperties =
-      currLayout === "side_card"
-        ? { background: "linear-gradient(155deg, rgba(11, 18, 34, 0.86) 0%, rgba(7, 11, 22, 0.92) 100%)", border: `1.5px solid ${activePalette.accent}52`, borderRadius: 32, padding: "24px 22px", boxShadow: `0 22px 58px rgba(0, 0, 0, 0.52), 0 0 32px ${activePalette.accent}20` }
-        : {};
-    stageStyle = { position: "absolute", top: sTop, bottom: sBot, left: 48, right: 48, display: "flex", alignItems: "center", justifyContent: "center", opacity: stageOpacity, zIndex: 15, boxSizing: "border-box", ...glassWrap };
+    if (currLayout === "side_card") {
+      stageStyle = {
+        position: "absolute",
+        top: 510,
+        left: 48,
+        right: 48,
+        maxHeight: 860,
+        transform: `translateY(calc(-50% + ${enterDY}px)) scale(${enterScale})`,
+        background: "linear-gradient(155deg, rgba(11, 18, 34, 0.88) 0%, rgba(7, 11, 22, 0.94) 100%)",
+        border: `1.5px solid ${activePalette.accent}52`,
+        borderRadius: 32,
+        padding: "26px 24px",
+        boxShadow: `0 22px 58px rgba(0, 0, 0, 0.52), 0 0 32px ${activePalette.accent}20`,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        opacity: stageOpacity,
+        zIndex: 15,
+        boxSizing: "border-box",
+      };
+    } else {
+      stageStyle = { position: "absolute", top: sTop, bottom: sBot, left: 48, right: 48, display: "flex", alignItems: "center", justifyContent: "center", opacity: stageOpacity, zIndex: 15, boxSizing: "border-box" };
+    }
   }
 
   const driftX = Math.sin(frame / 42) * 28;
