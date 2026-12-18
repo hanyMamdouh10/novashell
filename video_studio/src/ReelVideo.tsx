@@ -251,11 +251,13 @@ export const ReelVideo: React.FC<ReelProps> = ({
   );
 
   const isVisualScene = currLayout !== "full";
-  const stageInStart = layoutChanged ? Math.round(transFrames * 0.2) : 0;
-  const stageIn = anim(localFrame, stageInStart, stageInStart + 8, "out");
   const hasNext = sceneIdx < normalizedScenes.length - 1;
+  const nextIsVisual = hasNext && getLayout(normalizedScenes[sceneIdx + 1]) !== "full";
+  const stageInStart = layoutChanged && prevLayout === "full" ? Math.round(transFrames * 0.15) : 0;
+  const stageIn = anim(localFrame, stageInStart, stageInStart + 6, "out");
+  const fadeOutFrames = nextIsVisual ? 3 : 6;
   const stageOut = hasNext
-    ? 1 - anim(localFrame, Math.max(stageInStart + 14, sceneFrames - 6), sceneFrames, "inOut")
+    ? 1 - anim(localFrame, Math.max(stageInStart + 12, sceneFrames - fadeOutFrames), sceneFrames, "inOut")
     : 1;
   const stageOpacity = isVisualScene ? Math.max(0, Math.min(1, stageIn * stageOut)) : 0;
 

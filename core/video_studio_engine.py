@@ -390,7 +390,7 @@ def _find_gemini_api_key() -> str:
     return ""
 
 
-def _llm_text_call(prompt: str, temperature: float = 0.25) -> tuple[str, str]:
+def _llm_text_call(prompt: str, temperature: float = 0.25, json_mode: bool = False) -> tuple[str, str]:
     """Direct resilient REST call preferring confirmed gemini-2.5-flash (or GEMINI_STUDIO_MODEL)."""
     api_key = _find_gemini_api_key()
     preferred = os.environ.get("GEMINI_STUDIO_MODEL", "gemini-2.5-flash").strip()
@@ -402,10 +402,13 @@ def _llm_text_call(prompt: str, temperature: float = 0.25) -> tuple[str, str]:
         last_err: Exception | str = ""
         for model in models:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            gen_cfg: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": 8192}
+            if json_mode:
+                gen_cfg["responseMimeType"] = "application/json"
             payload = json.dumps(
                 {
                     "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": temperature},
+                    "generationConfig": gen_cfg,
                 }
             ).encode("utf-8")
             for attempt in range(3):
@@ -974,7 +977,8 @@ def _proofread_words(
 
 قواعد مهمة:
 - لا تمسح كلمات حقيقية مسموعة في آخر الفيديو وتجعلها "" (حتى لو كان Whisper قد شوّه تهجئتها).
-- ممنوع كتابة "ال" أو "الـ" قبل أي كلمة إنجليزية (مثلاً "Quality" وليس "الquality")."""
+- ممنوع كتابة "ال" أو "الـ" قبل أي كلمة إنجليزية (مثلاً "Quality" وليس "الquality").
+- **فحص المعنى المنطقي:** إذا نتجت عبارة عامية غريبة أو بلا معنى (بسبب تشويه Whisper)، أعد الاستماع للجملة في الصوت واكتب التعبير المصري الصحيح الواضح في السياق."""
 
     raw = (
         _audio_call(
@@ -1221,6 +1225,7 @@ def _direct_bespoke_plan(
    - املأ `title` و`cards` أو `elements` لكل مشهد حتى لو كان `pip` أو `split` أو `full_graphic`.
 2. **الدقة الدلالية واللغوية:** التزم بالنص الصوتي المسموع حرفياً! لا تقلب المعنى أبداً (مثلاً: لو الكلام عن "كواليتي أقل" أو "نت بطيء"، يجب أن تكون `tone`: "negative" أو "warning" و`gauge_label`: "LOW" و`gauge_level`: 0.25–0.35 وليس "HIGH/STABLE"!). استخدم عربية سليمة ("رهان المنصات الرقمية") ولا تلصق "ال" أو "الـ" قبل الإنجليزي، وغطِّ نهاية الفيديو بالكامل في `footer_note` (مثل "أحسن ما تقفل الفيديو" إن قيلت).
 3. **ممنوع اختلاق أي أرقام أو سرعات أو نسب** غير مذكورة حرفياً في الكلام.
+   - **الإيجاز والعناوين الذكية:** اجعل كل نقطة في `elements` و`footer_note` قصيرة ومباشرة (3 إلى 7 كلمات كحد أقصى — لا تنسخ جملة طويلة كاملة)، واستخدم عناوين محددة بالموضوع (مثل "VM مقابل الكونتينر" بدلاً من عناوين عامة مثل "المقارنة الأولى").
 4. **اختيار `template` لكل مشهد غير `full`:**
    - `compare`: مقارنة حالتين (`cards` فيها عنصران متماثلان: title, subtitle, badge مثل "HIGH Quality"/"LOW Quality", icon, tone, level من 0.1 إلى 1.0).
    - `status_focus`: فكرة/حالة واحدة مع `gauge_label` (مثل "LOW" أو "ON" أو "FAST") و`gauge_caption` (كلمة واحدة) و`gauge_level` (0.1..1.0) و`elements` (1–2 جملة من الكلام الحقيقي) و`footer_note`.
@@ -1254,13 +1259,26 @@ def _direct_bespoke_plan(
   ]
 }}"""
     raw_dict: dict[str, Any] = {}
-    try:
-        raw, _ = _llm_text_call(prompt, temperature=0.2)
-        m = re.search(r"\{.*\}", raw, flags=re.S)
-        if m:
-            raw_dict = json.loads(m.group(0))
-    except Exception as e:
-        _log(f"Director LLM failed ({e}); using clean fallback scene plan.")
+    last_err = ""
+    for attempt in range(2):
+        try:
+            raw, model_used = _llm_text_call(prompt, temperature=0.2 if attempt == 0 else 0.1, json_mode=True)
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                m = re.search(r"\{.*\}", raw, flags=re.S)
+                parsed = json.loads(m.group(0)) if m else {}
+            if isinstance(parsed, dict) and parsed.get("scenes"):
+                raw_dict = parsed
+                _log(f"Director plan generated via {model_used} ({len(parsed['scenes'])} raw scenes).")
+                break
+            last_err = f"Empty scenes in JSON response ({raw[:160]})"
+        except Exception as e:
+            last_err = str(e)
+        _log(f"Director attempt {attempt + 1} failed: {last_err}")
+
+    if not raw_dict.get("scenes"):
+        raise RuntimeError(f"Director LLM failed to produce valid scenes JSON after 2 attempts: {last_err}")
     return _normalize_plan(raw_dict, words, duration)
 
 
