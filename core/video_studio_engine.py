@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-NovaShell Video Studio Engine v2 (Cross-platform Ubuntu / Windows)
-- Auto hardware profile (CUDA/NVENC/RAM/CPU concurrency with safe fallbacks)
-- Content-addressed stage caching (preprocess, ASR, proofread, plan, TSX)
-- HDR->SDR safe preprocessing, slice+concat silence trimming, audio mastering
-- Subtle synthesized local transition SFX track (no external downloads needed)
-- Multi-frame local face tracking (MediaPipe / OpenCV -> Gemini Vision fallback)
-- Pydantic plan validation, pacing guards, anti-hallucination TSX generation
-- Resilient Gemini REST + SDK calls with retry/backoff and clean CLI runner
+NovaShell Video Studio Engine v4.0 (Cross-platform Ubuntu / Windows)
+- Auto hardware profile: RTX CUDA large-v3-turbo/medium + NVENC vs CPU int8 + libx264
+- Per-scene dynamic local face tracking (MediaPipe / OpenCV-Haar -> Vision fallback)
+- Content-addressed split ASR & preprocess caching
+- HDR->SDR safe preprocessing, slice+concat silence trimming, audio mastering (-14 LUFS)
+- Optional brand identity preset (~/.novashell/video_studio/brand.json)
+- 7 deterministic StudioScenes templates (compare, status_focus, steps_flow, concept_grid,
+  code_terminal, architecture_flow, stat_hero) + optional custom TSX mode
+- Strict JSON-mode Gemini Director, audio-first Egyptian Arabic proofreading, Visual Judge QA
 """
 from __future__ import annotations
 
@@ -33,7 +34,6 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, Field
 
-# Ensure ~/.novashell is importable when executed directly as a script
 _NOVA_HOME = Path.home() / ".novashell"
 if str(_NOVA_HOME) not in sys.path:
     sys.path.insert(0, str(_NOVA_HOME))
@@ -42,21 +42,39 @@ STUDIO_DIR = _NOVA_HOME / "video_studio"
 PUBLIC_DIR = STUDIO_DIR / "public"
 SRC_DIR = STUDIO_DIR / "src"
 CACHE_ROOT = STUDIO_DIR / "cache"
+BRAND_FILE = STUDIO_DIR / "brand.json"
 
 RESULT_MARKER = "__NOVA_RESULT__:"
 
 BILINGUAL_WHISPER_PROMPT = (
     "شرح تقني باللهجة المصرية مع مصطلحات إنجليزية بحروف إنجليزية مثل: "
-    "Cloud, AWS, EC2, VPC, Server, Network, API, Docker, Kubernetes, Linux, "
-    "Cybersecurity, Quality, Bitrate, Video, Streaming, Terminal, Pipeline, AI, Python."
+    "Cloud, AWS, EC2, VPC, S3, RDS, Lambda, Server, Serverless, Network, API, REST, "
+    "Docker, Kubernetes, Container, Kernel, VM, Linux, Nginx, Redis, SQL, Git, CI/CD, "
+    "DevOps, Cybersecurity, Quality, Bitrate, Video, Streaming, Terminal, Pipeline, AI, Python."
 )
 
-# Exact safe stage dimensions aligned with ReelVideo.tsx (width = 1080 - 56*2 = 968)
-STAGE_BOUNDS_GUIDE = (
-    "- `split`: العرض `968px` والارتفاع الآمن `860px` (وزّع العناصر أفقياً أو بشكل مدمج بدون قص).\n"
-    "- `pip`: العرض `968px` والارتفاع الآمن `1080px`.\n"
-    "- `full_graphic`: العرض `968px` والارتفاع الآمن `1400px` (استغل الارتفاع كله بتصميم غني واضح)."
-)
+_TECH_CASE = {
+    "quality": "Quality", "bitrate": "Bitrate", "streaming": "Streaming",
+    "cloud": "Cloud", "aws": "AWS", "ec2": "EC2", "vpc": "VPC", "s3": "S3",
+    "rds": "RDS", "lambda": "Lambda", "api": "API", "rest": "REST", "sql": "SQL",
+    "http": "HTTP", "https": "HTTPS", "ssh": "SSH", "git": "Git", "devops": "DevOps",
+    "docker": "Docker", "kubernetes": "Kubernetes", "container": "Container",
+    "kernel": "Kernel", "linux": "Linux", "windows": "Windows", "nginx": "Nginx",
+    "redis": "Redis", "serverless": "Serverless", "vm": "VM", "python": "Python",
+    "javascript": "JavaScript", "typescript": "TypeScript", "react": "React",
+    "ai": "AI", "llm": "LLM", "cpu": "CPU", "gpu": "GPU", "ram": "RAM",
+    "server": "Server", "network": "Network", "video": "Video", "buffer": "Buffer",
+}
+
+TEMPLATE_WRAPPER_TSX = """import React from "react";
+import { StudioScene, StudioSceneProps } from "./StudioScenes";
+
+export type GeneratedSceneProps = StudioSceneProps;
+
+export const GeneratedScene: React.FC<GeneratedSceneProps> = (props) => {
+  return <StudioScene {...props} />;
+};
+"""
 
 FALLBACK_GENERATED_TSX = '''import React from "react";
 import { DynamicPalette, MixedText, TechIcon, anim, range } from "./motionKit";
@@ -70,71 +88,31 @@ export interface GeneratedSceneProps {
 }
 
 export const GeneratedScene: React.FC<GeneratedSceneProps> = ({ scene, localFrame, palette }) => {
-  const enter = anim(localFrame, 0, 14);
+  const enter = anim(localFrame, 0, 10);
   const items: string[] = Array.isArray(scene.elements) ? scene.elements : [];
   return (
-    <div dir="rtl" style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center", gap: 30, opacity: enter, transform: `translateY(${range(enter, 24, 0)}px)` }}>
+    <div dir="rtl" style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center", gap: 28, opacity: enter, transform: `translateY(${range(enter, 16, 0)}px)` }}>
       <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
-        <div style={{ width: 82, height: 82, borderRadius: 24, background: palette.accentSoft, border: `2px solid ${palette.accent}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <TechIcon name="layer" color={palette.accent} size={46} />
+        <div style={{ width: 78, height: 78, borderRadius: 22, background: palette.accentSoft, border: `2px solid ${palette.accent}`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+          <TechIcon name="layer" color={palette.accent} size={44} />
         </div>
         {scene.title && (
-          <div style={{ fontSize: 48, fontWeight: 900, color: palette.text, lineHeight: 1.3 }}>
+          <div style={{ fontSize: 46, fontWeight: 900, color: palette.text, lineHeight: 1.3 }}>
             <MixedText text={scene.title} accentLatin={palette.accent} />
           </div>
         )}
       </div>
       <div style={{ width: "100%", display: "grid", gridTemplateColumns: items.length >= 2 ? "1fr 1fr" : "1fr", gap: 20 }}>
-        {items.slice(0, 4).map((el, i) => {
-          const p = anim(localFrame, 6 + i * 7, 18 + i * 7);
-          return (
-            <div key={i} style={{ background: palette.cardBg, border: `2px solid ${palette.cardBorder}`, borderRadius: 26, padding: "32px 28px", fontSize: 34, fontWeight: 800, color: palette.text, opacity: p, transform: `scale(${range(p, 0.92, 1)})`, textAlign: "center" }}>
-              <MixedText text={el} accentLatin={palette.accent} />
-            </div>
-          );
-        })}
+        {items.slice(0, 4).map((el, i) => (
+          <div key={i} style={{ background: palette.cardBg, border: `2px solid ${palette.cardBorder}`, borderRadius: 24, padding: "28px 24px", fontSize: 32, fontWeight: 800, color: palette.text, textAlign: "center" }}>
+            <MixedText text={el} accentLatin={palette.accent} />
+          </div>
+        ))}
       </div>
     </div>
   );
 };
 '''
-
-SCENE_CODER_PROMPT_TEMPLATE = """أنت Senior Motion Graphics Engineer متخصص في Remotion + React + Animated SVG لفيديوهات Reels بدقة عالية 1080×1920.
-اكتب ملف TypeScript/React كامل لـ `src/GeneratedScenes.tsx` ينفّذ رسومات Motion Graphics مخصصة ومبهرة لكل مشهد في هذه الخطة (ممنوع الكروت النصية المملة الفارغة!).
-
-خطة المشاهد والألوان (كل مشهد يحتوي على `words` المنطوقة خلاله فقط):
-__PLAN_JSON__
-__FEEDBACK_BLOCK__
-
-المكتبة المساعدة المتاحة للـ import من `"./motionKit"` فقط:
-- `DynamicPalette` (bg, bgFlat, cardBg, cardBorder, subBg, text, muted, accent, accent2, accentSoft, isDark)
-- `ARABIC_FONT`, `LATIN_FONT`
-- `anim(frame: number, start: number, end: number, mode?: "out" | "inOut" | "linear") => number`
-- `range(t: number, outMin: number, outMax: number) => number`
-- `MixedText` (`<MixedText text="..." accentLatin={palette.accent} />`)
-- `RadialGauge` (`<RadialGauge progress={0.75} valueLabel="..." caption="..." color={palette.accent} textColor={palette.text} size={230} />`)
-- `TechIcon` (`<TechIcon name="wifi|video|zap|cloud|shield|db|net|code|chart|layer|server" color={palette.accent} size={48} />`)
-
-قواعد صارمة (لا تكسرها أبداً):
-1. **ممنوع اختلاق أي أرقام أو سرعات أو نسب مئوية أو دقّات (مثل GB/s أو KB/s أو 4K أو 1080p أو 85% أو 99%) إلا إذا كانت مكتوبة حرفياً داخل `scene.elements` أو `scene.title` أو `scene.words`!** إن لم توجد أرقام حقيقية في كلام المتحدث، استخدم مؤشرات بصرية/رمزية مثل `HIGH` / `LOW` / `SLOW` / `FAST` / `ON` / `OFF` أو أيقونات وأسهم وأشرطة متحركة بدون أرقام مختلقة.
-2. **ظهور فوري وإيقاع متصل بدون Reset:** الكارت/الرسم الرئيسي لازم يوصل `opacity: 1` قبل فريم `10` (ممنوع تماماً تسيب المسرح فاضي وتعرض العنوان بس!). بعدها تدرّج العناصر الثانوية أو الشارات في `Math.round(sceneFrames * 0.35)` و`Math.round(sceneFrames * 0.65)`. **ممنوع منعاً باتاً استخدام `%` (modulo) مع `localFrame` أو `frame`** في أي progress bar أو gauge — استخدم `anim(localFrame, start, end, "out")` فقط عشان الشريط يملا لقدام وميرجعش لورا أبداً.
-   - **المقارنة المتماثلة والدقة النصية:** لو بتقارن حالتين (زي سرعة النت)، خلي التسميتين متماثلتين (`FAST / HIGH Quality` مقابل `SLOW / LOW Quality`). التزم حرفياً بالكلمات العربية في `scene.words` (لا تبدّل كلمات زي "أحسن" إلى "عشان"، ولا تسقط جملة أساسية).
-3. **المقاسات على كانفاس 1080×1920:**
-   - ممنوع أي `fontSize` أصغر من `28`.
-   - عناوين المشاهد: `44px` إلى `56px` (`fontWeight: 900`).
-   - النصوص الفرعية والشارات: `28px` إلى `36px` (`fontWeight: 700`).
-   - `TechIcon`: مقاس `46` إلى `68`. `RadialGauge`: مقاس `210` إلى `250` و`caption` كلمة أو كلمتين (أقل من 12 حرفاً).
-   - الكروت بوضوح عالٍ (`opacity >= 0.92` للخلفيات الداخلية) وخطوط ساطعة (`palette.text` و`palette.accent`).
-4. **حدود المسرح الحقيقية (مهم لمنع القص):**
-__STAGE_BOUNDS__
-5. صدّر بالضبط:
-   `export interface GeneratedSceneProps { scene: any; localFrame: number; sceneFrames: number; fps: number; palette: DynamicPalette; }`
-   `export const GeneratedScene: React.FC<GeneratedSceneProps> = ({ scene, localFrame, sceneFrames, fps, palette }) => { ... }`
-6. استخدم `switch (scene.id)` لتصميم رسم SVG متحرك فريد لكل مشهد (`pathLength={1} strokeDasharray={1} strokeDashoffset={1 - t}` للأسهم والمسارات، أعمدة مقارنة رمزية، مخطط عقد، عداد، شاشة مشغل).
-7. لا تستورد أي مكتبة غير `React` و`"./motionKit"`. لا تستخدم `interpolate` مباشرة من remotion.
-8. استخدم `dir="rtl"` للعربي و`<MixedText />` للنصوص المختلطة، وممنوع "الـ" أو "ال" قبل أي كلمة إنجليزي. أضف `default:` fallback أنيق داخل `switch`.
-
-أخرج كود ملف `GeneratedScenes.tsx` فقط داخل ```tsx ... ``` بدون أي شرح."""
 
 
 # ---------------------------------------------------------------------------
@@ -166,7 +144,15 @@ class CardModel(BaseModel):
 class SceneModel(BaseModel):
     id: str = "s1"
     layout: Literal["full", "pip", "split", "full_graphic"] = "full"
-    template: Literal["compare", "status_focus", "steps_flow", "concept_grid"] = "concept_grid"
+    template: Literal[
+        "compare",
+        "status_focus",
+        "steps_flow",
+        "concept_grid",
+        "code_terminal",
+        "architecture_flow",
+        "stat_hero",
+    ] = "concept_grid"
     zoom: Literal["in", "out", "none"] = "none"
     start: float = 0.0
     end: float = 3.0
@@ -177,10 +163,14 @@ class SceneModel(BaseModel):
     gauge_label: str = ""
     gauge_caption: str = ""
     gauge_level: float = 0.5
+    stat_value: str = ""
+    stat_unit: str = ""
+    code_lines: list[str] = Field(default_factory=list)
     cards: list[CardModel] = Field(default_factory=list)
     visual_concept: str = ""
     elements: list[str] = Field(default_factory=list)
     footer_note: str = ""
+    faceAnchor: dict[str, float] | None = None
     words: list[dict[str, Any]] = Field(default_factory=list)
 
 
@@ -211,7 +201,7 @@ class HardwareProfile:
 
 
 # ---------------------------------------------------------------------------
-# Environment / Binaries / Hardware Detection
+# Environment / Hardware / Brand Helpers
 # ---------------------------------------------------------------------------
 def _log(msg: str) -> None:
     print(f"[video_studio] {msg}", flush=True)
@@ -249,14 +239,11 @@ def _probe_gpu() -> tuple[str, int]:
     try:
         out = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
-            text=True,
-            timeout=8,
-            stderr=subprocess.DEVNULL,
+            text=True, timeout=8, stderr=subprocess.DEVNULL,
         ).strip()
         if not out:
             return "", 0
-        line = out.splitlines()[0]
-        parts = [p.strip() for p in line.split(",")]
+        parts = [p.strip() for p in out.splitlines()[0].split(",")]
         name = parts[0] if parts else ""
         vram = int(float(parts[1])) if len(parts) > 1 and parts[1].replace(".", "").isdigit() else 0
         return name, vram
@@ -272,9 +259,7 @@ def _probe_nvenc(ffmpeg_bin: str) -> bool:
                 "-f", "lavfi", "-i", "testsrc=duration=0.5:size=320x240:rate=30",
                 "-c:v", "h264_nvenc", "-f", "null", "-",
             ],
-            capture_output=True,
-            text=True,
-            timeout=15,
+            capture_output=True, text=True, timeout=15,
         )
         return res.returncode == 0
     except Exception:
@@ -283,12 +268,7 @@ def _probe_nvenc(ffmpeg_bin: str) -> bool:
 
 def _probe_ffmpeg_filter(ffmpeg_bin: str, filter_name: str) -> bool:
     try:
-        res = subprocess.run(
-            [ffmpeg_bin, "-hide_banner", "-filters"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
+        res = subprocess.run([ffmpeg_bin, "-hide_banner", "-filters"], capture_output=True, text=True, timeout=10)
         return bool(re.search(rf"\b{re.escape(filter_name)}\b", res.stdout))
     except Exception:
         return False
@@ -312,13 +292,18 @@ def _detect_hardware() -> HardwareProfile:
     nvenc_ok = bool(gpu_name) and _probe_nvenc(ffmpeg_bin)
     has_zscale = _probe_ffmpeg_filter(ffmpeg_bin, "zscale") and _probe_ffmpeg_filter(ffmpeg_bin, "tonemap")
 
-    # Decide safe Whisper settings (avoid MX130 2GB VRAM OOM!)
+    # Tiered Whisper selection: RTX (>=7.5GB) -> large-v3-turbo | Mid GPU (>=3.5GB) -> medium | CPU -> small
     use_cuda = cuda_devices > 0 and gpu_vram >= 3500
     whisper_device = "cuda" if use_cuda else "cpu"
     whisper_compute = "float16" if use_cuda else "int8"
-    default_whisper_model = "medium" if use_cuda else "small"
+    if use_cuda and gpu_vram >= 7500:
+        default_whisper_model = "large-v3-turbo"
+    elif use_cuda:
+        default_whisper_model = "medium"
+    else:
+        default_whisper_model = "small"
 
-    # Decide Remotion concurrency safely for available RAM
+    # Safe Remotion concurrency thresholds
     if ram_avail < 4.5:
         concurrency = 2
     elif ram_avail < 10.0:
@@ -348,18 +333,20 @@ def _detect_hardware() -> HardwareProfile:
     )
 
 
+def _load_brand_config() -> dict[str, Any]:
+    if not BRAND_FILE.exists():
+        return {}
+    try:
+        data = json.loads(BRAND_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception as e:
+        _log(f"Ignoring invalid brand.json: {e}")
+        return {}
+
+
 # ---------------------------------------------------------------------------
 # Text / Keys / Resilient Gemini Calls
 # ---------------------------------------------------------------------------
-_TECH_CASE = {
-    "quality": "Quality", "bitrate": "Bitrate", "streaming": "Streaming",
-    "cloud": "Cloud", "aws": "AWS", "ec2": "EC2", "vpc": "VPC", "api": "API",
-    "docker": "Docker", "kubernetes": "Kubernetes", "linux": "Linux",
-    "python": "Python", "ai": "AI", "cpu": "CPU", "gpu": "GPU", "ram": "RAM",
-    "server": "Server", "network": "Network", "video": "Video", "buffer": "Buffer",
-}
-
-
 def _clean_mixed_phrase(text: str) -> str:
     text = re.sub(r"\bالـ\s*([A-Za-z0-9])", r"\1", str(text or ""))
     text = re.sub(r"\bال([A-Za-z])", r"\1", text)
@@ -391,7 +378,6 @@ def _find_gemini_api_key() -> str:
 
 
 def _llm_text_call(prompt: str, temperature: float = 0.25, json_mode: bool = False) -> tuple[str, str]:
-    """Direct resilient REST call preferring confirmed gemini-2.5-flash (or GEMINI_STUDIO_MODEL)."""
     api_key = _find_gemini_api_key()
     preferred = os.environ.get("GEMINI_STUDIO_MODEL", "gemini-2.5-flash").strip()
     if api_key:
@@ -406,10 +392,7 @@ def _llm_text_call(prompt: str, temperature: float = 0.25, json_mode: bool = Fal
             if json_mode:
                 gen_cfg["responseMimeType"] = "application/json"
             payload = json.dumps(
-                {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": gen_cfg,
-                }
+                {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
             ).encode("utf-8")
             for attempt in range(3):
                 req = urllib.request.Request(
@@ -440,7 +423,6 @@ def _llm_text_call(prompt: str, temperature: float = 0.25, json_mode: bool = Fal
                     continue
         _log(f"Direct Gemini REST failed ({last_err}); trying core.llm fallback...")
 
-    # Fallback to existing core.llm if present
     try:
         from core.llm import generate_text
         return generate_text(prompt, temperature=temperature, preferred_model=preferred)
@@ -455,8 +437,7 @@ def _vision_call(prompt: str, image_path: Path) -> str:
     try:
         from google import genai
         from google.genai import types
-    except Exception as e:
-        _log(f"google-genai unavailable for vision call: {e}")
+    except Exception:
         return ""
 
     model_name = os.environ.get("GEMINI_VISION_MODEL", "gemini-2.5-flash")
@@ -499,7 +480,6 @@ def _audio_call(prompt: str, video_path: Path, ffmpeg_bin: str) -> str:
             ],
             check=True,
         )
-        # Avoid exceeding safe inline request limits (~14 MB)
         if mp3_path.stat().st_size > 14 * 1024 * 1024:
             _log("Audio MP3 > 14MB; skipping inline audio proofread and falling back to text.")
             return ""
@@ -525,7 +505,7 @@ def _audio_call(prompt: str, video_path: Path, ffmpeg_bin: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Hashing / Caching
+# Hashing / Caching / Output Naming
 # ---------------------------------------------------------------------------
 def _fast_file_hash(path: Path) -> str:
     size = path.stat().st_size
@@ -544,7 +524,7 @@ def _short_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
 
 
-def _prune_old_caches(max_keep: int = 5) -> None:
+def _prune_old_caches(max_keep: int = 8) -> None:
     if not CACHE_ROOT.exists():
         return
     dirs = [d for d in CACHE_ROOT.iterdir() if d.is_dir()]
@@ -598,7 +578,6 @@ def _probe_video_meta(video: Path, ffprobe_bin: str) -> dict[str, Any]:
 
     color_transfer = str(st.get("color_transfer") or "")
     color_primaries = str(st.get("color_primaries") or "")
-    color_space = str(st.get("color_space") or "")
     is_hdr = (
         color_transfer.lower() in {"smpte2084", "arib-std-b67"}
         or color_primaries.lower() == "bt2020"
@@ -617,9 +596,6 @@ def _probe_video_meta(video: Path, ffprobe_bin: str) -> dict[str, Any]:
         "src_fps": src_fps,
         "pix_fmt": str(st.get("pix_fmt") or ""),
         "codec": str(st.get("codec_name") or ""),
-        "color_space": color_space,
-        "color_transfer": color_transfer,
-        "color_primaries": color_primaries,
         "is_hdr": is_hdr,
         "has_audio": bool(a_streams),
     }
@@ -638,10 +614,8 @@ def _build_vf_chain(meta: dict[str, Any], target_fps: int, hw: HardwareProfile) 
             "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
             "tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv"
         )
-    # Optional subtle tungsten/warm-wall balance to blend with cool studio graphics
     if os.environ.get("STUDIO_COLOR_GRADE", "studio_v2").strip().lower() != "none":
         parts.append("colorbalance=rs=-0.04:gs=-0.01:bs=0.055,eq=contrast=1.04:saturation=0.93")
-    # Guarantee even dimensions + yuv420p for Remotion & H.264 compatibility
     parts.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
     parts.append(f"fps={target_fps}")
     parts.append("format=yuv420p")
@@ -649,7 +623,6 @@ def _build_vf_chain(meta: dict[str, Any], target_fps: int, hw: HardwareProfile) 
 
 
 def _encode_with_fallback(cmd_builder, hw: HardwareProfile) -> bool:
-    """Runs FFmpeg command using HW encoder first, automatically falling back to libx264."""
     res = subprocess.run(cmd_builder(hw), capture_output=True, text=True)
     if res.returncode == 0:
         return True
@@ -681,7 +654,6 @@ def _preprocess_video(
     duration = float(meta["duration"])
     tmp_dst = dst.with_name(f"{dst.stem}_tmp.mp4")
 
-    # Optional slice+concat silence trimming (safe for long videos, zero flag deprecations)
     if trim_silence and has_audio:
         probe = subprocess.run(
             [hw.ffmpeg_bin, "-i", str(src), "-af", "silencedetect=noise=-34dB:d=0.65", "-f", "null", "-"],
@@ -752,14 +724,13 @@ def _preprocess_video(
                 if res.returncode == 0 and tmp_dst.exists():
                     shutil.move(str(tmp_dst), str(dst))
                     return
-                _log(f"Silence concat failed; falling back to single-pass preprocess: {res.stderr[-300:]}")
+                _log(f"Silence concat failed; falling back to single-pass: {res.stderr[-300:]}")
             except Exception as e:
                 _log(f"Silence trimming skipped ({e}); using full clip.")
             finally:
                 shutil.rmtree(seg_dir, ignore_errors=True)
                 tmp_dst.unlink(missing_ok=True)
 
-    # Single-pass CFR + SDR + audio master (fast seeking in Remotion)
     _log(
         f"Preprocessing clip ({'HDR->SDR + ' if meta.get('is_hdr') else ''}"
         f"{'audio master' if (enhance_audio and has_audio) else 'CFR normalize'}) via {hw.video_encoder}..."
@@ -787,7 +758,7 @@ def _preprocess_video(
 
 
 # ---------------------------------------------------------------------------
-# Multi-Frame Local Face Detection (MediaPipe / OpenCV -> Gemini fallback)
+# Local Multi-Frame & Per-Scene Dynamic Face Tracking
 # ---------------------------------------------------------------------------
 def _norm_percent(val: float, default: float) -> float:
     if val <= 0:
@@ -799,75 +770,72 @@ def _norm_percent(val: float, default: float) -> float:
     return val
 
 
-def _detect_face_anchor(video: Path, duration: float, hw: HardwareProfile) -> dict[str, float]:
-    # 1) Local multi-frame sampling (free, fast, deterministic)
+def _sample_faces_at_times(video: Path, timestamps: list[float]) -> tuple[list[tuple[float, float]], str]:
     try:
         import cv2
+    except Exception:
+        return [], ""
 
-        cap = cv2.VideoCapture(str(video))
+    cap = cv2.VideoCapture(str(video))
+    pts: list[tuple[float, float]] = []
+    engine = "OpenCV-Haar"
+    mp_detector = None
+    haar = None
+    try:
         try:
-            ratios = (0.15, 0.30, 0.50, 0.70, 0.85)
-            xs: list[float] = []
-            ys: list[float] = []
-
+            import mediapipe as mp
+            if hasattr(mp, "solutions") and hasattr(mp.solutions, "face_detection"):
+                mp_detector = mp.solutions.face_detection.FaceDetection(
+                    model_selection=1, min_detection_confidence=0.45
+                )
+                engine = "MediaPipe"
+        except Exception:
             mp_detector = None
-            try:
-                import mediapipe as mp
-                if hasattr(mp, "solutions") and hasattr(mp.solutions, "face_detection"):
-                    mp_detector = mp.solutions.face_detection.FaceDetection(
-                        model_selection=1, min_detection_confidence=0.45
-                    )
-            except Exception:
-                mp_detector = None
 
-            haar = None
-            if mp_detector is None:
-                xml = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
-                if xml.exists():
-                    haar = cv2.CascadeClassifier(str(xml))
+        if mp_detector is None:
+            xml = Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml"
+            if xml.exists():
+                haar = cv2.CascadeClassifier(str(xml))
 
-            for r in ratios:
-                t = max(0.2, min(max(0.2, duration - 0.2), duration * r))
-                cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000.0)
-                ok, frame = cap.read()
-                if not ok or frame is None:
-                    continue
-                ih, iw = frame.shape[:2]
-                if mp_detector is not None:
-                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    res = mp_detector.process(rgb)
-                    if res.detections:
-                        best = max(
-                            res.detections,
-                            key=lambda d: d.location_data.relative_bounding_box.width
-                            * d.location_data.relative_bounding_box.height,
-                        )
-                        bb = best.location_data.relative_bounding_box
-                        xs.append((bb.xmin + bb.width * 0.5) * 100.0)
-                        ys.append((bb.ymin + bb.height * 0.38) * 100.0)
-                elif haar is not None:
-                    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                    faces = haar.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(48, 48))
-                    if len(faces) > 0:
-                        fx, fy, fw, fh = max(faces, key=lambda b: b[2] * b[3])
-                        xs.append(((fx + fw * 0.5) / max(1, iw)) * 100.0)
-                        ys.append(((fy + fh * 0.38) / max(1, ih)) * 100.0)
-
+        for t in timestamps:
+            cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t) * 1000.0)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            ih, iw = frame.shape[:2]
             if mp_detector is not None:
-                mp_detector.close()
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                res = mp_detector.process(rgb)
+                if res.detections:
+                    best = max(
+                        res.detections,
+                        key=lambda d: d.location_data.relative_bounding_box.width
+                        * d.location_data.relative_bounding_box.height,
+                    )
+                    bb = best.location_data.relative_bounding_box
+                    pts.append(((bb.xmin + bb.width * 0.5) * 100.0, (bb.ymin + bb.height * 0.38) * 100.0))
+            elif haar is not None:
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                faces = haar.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(48, 48))
+                if len(faces) > 0:
+                    fx, fy, fw, fh = max(faces, key=lambda b: b[2] * b[3])
+                    pts.append((((fx + fw * 0.5) / max(1, iw)) * 100.0, ((fy + fh * 0.38) / max(1, ih)) * 100.0))
+    finally:
+        if mp_detector is not None:
+            mp_detector.close()
+        cap.release()
+    return pts, engine
 
-            if xs and ys:
-                x = max(25.0, min(75.0, statistics.median(xs)))
-                y = max(18.0, min(60.0, statistics.median(ys)))
-                engine = "MediaPipe" if mp_detector is not None else "OpenCV-Haar"
-                _log(f"Local face anchor ({engine}, {len(xs)}/5 frames): x={x:.1f}%, y={y:.1f}%")
-                return {"x": round(x, 1), "y": round(y, 1)}
-        finally:
-            cap.release()
-    except Exception as e:
-        _log(f"Local face detection skipped ({e}); trying Vision API fallback.")
 
-    # 2) Fallback: Gemini Vision on a representative frame
+def _detect_face_anchor(video: Path, duration: float, hw: HardwareProfile) -> dict[str, float]:
+    times = [max(0.2, min(max(0.2, duration - 0.2), duration * r)) for r in (0.15, 0.30, 0.50, 0.70, 0.85)]
+    pts, engine = _sample_faces_at_times(video, times)
+    if pts:
+        x = max(20.0, min(80.0, statistics.median(p[0] for p in pts)))
+        y = max(18.0, min(60.0, statistics.median(p[1] for p in pts)))
+        _log(f"Local face anchor ({engine}, {len(pts)}/5 frames): x={x:.1f}%, y={y:.1f}%")
+        return {"x": round(x, 1), "y": round(y, 1)}
+
     with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
         jpg = Path(tf.name)
     try:
@@ -886,7 +854,7 @@ def _detect_face_anchor(video: Path, duration: float, hw: HardwareProfile) -> di
             d = json.loads(m.group(0))
             rx = float(d.get("eyes_x", d.get("x", 0.50)))
             ry = float(d.get("eyes_y", d.get("y", 0.44)))
-            x = max(25.0, min(75.0, _norm_percent(rx, 50.0)))
+            x = max(20.0, min(80.0, _norm_percent(rx, 50.0)))
             y = max(18.0, min(60.0, _norm_percent(ry, 44.0)))
             _log(f"Vision face anchor: x={x:.1f}%, y={y:.1f}%")
             return {"x": round(x, 1), "y": round(y, 1)}
@@ -897,22 +865,43 @@ def _detect_face_anchor(video: Path, duration: float, hw: HardwareProfile) -> di
     return {"x": 50.0, "y": 42.0}
 
 
+def _attach_scene_face_anchors(video: Path, plan: DirectorPlan, fallback: dict[str, float]) -> None:
+    """Computes smooth per-scene face anchors so moving speakers stay centered across 16:9->9:16 cuts."""
+    tracked = 0
+    for sc in plan.scenes:
+        if sc.layout == "full_graphic":
+            sc.faceAnchor = dict(fallback)
+            continue
+        dur_s = max(0.4, sc.end - sc.start)
+        times = [sc.start + dur_s * r for r in (0.22, 0.50, 0.78)]
+        pts, _ = _sample_faces_at_times(video, times)
+        if pts:
+            x = max(20.0, min(80.0, statistics.median(p[0] for p in pts)))
+            y = max(18.0, min(60.0, statistics.median(p[1] for p in pts)))
+            # Gentle blend with global anchor to prevent jitter from a single outlier
+            bx = round(0.75 * x + 0.25 * fallback["x"], 1)
+            by = round(0.75 * y + 0.25 * fallback["y"], 1)
+            sc.faceAnchor = {"x": bx, "y": by}
+            tracked += 1
+        else:
+            sc.faceAnchor = dict(fallback)
+    if tracked:
+        _log(f"Dynamic per-scene face tracking attached to {tracked}/{len(plan.scenes)} scene(s).")
+
+
 # ---------------------------------------------------------------------------
-# Transcription & Audio-Grounded Proofreading
+# Transcription & Audio-First Proofreading
 # ---------------------------------------------------------------------------
 def _transcribe_words(
-    video: Path,
-    hw: HardwareProfile,
-    language: str = "ar",
-    model_name: str = "auto",
+    video: Path, hw: HardwareProfile, language: str = "ar", model_name: str = "auto"
 ) -> list[dict[str, Any]]:
     from faster_whisper import WhisperModel
 
     resolved_model = hw.default_whisper_model if model_name in ("", "auto") else model_name
 
-    def _run(dev: str, ctype: str) -> list[dict[str, Any]]:
-        _log(f"Transcribing with faster-whisper ({resolved_model}, device={dev}, compute={ctype})...")
-        model = WhisperModel(resolved_model, device=dev, compute_type=ctype)
+    def _run(dev: str, ctype: str, m_name: str) -> list[dict[str, Any]]:
+        _log(f"Transcribing with faster-whisper ({m_name}, device={dev}, compute={ctype})...")
+        model = WhisperModel(m_name, device=dev, compute_type=ctype)
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
             wav_path = Path(tf.name)
         try:
@@ -944,11 +933,11 @@ def _transcribe_words(
             wav_path.unlink(missing_ok=True)
 
     try:
-        return _run(hw.whisper_device, hw.whisper_compute)
+        return _run(hw.whisper_device, hw.whisper_compute, resolved_model)
     except Exception as e:
         if hw.whisper_device == "cuda":
-            _log(f"CUDA Whisper failed ({e}); retrying on CPU int8...")
-            return _run("cpu", "int8")
+            _log(f"CUDA Whisper failed ({e}); retrying on CPU int8 (small)...")
+            return _run("cpu", "int8", "small")
         raise
 
 
@@ -962,7 +951,7 @@ def _proofread_words(
         return words, ""
     raw_sentence = " ".join(w["word"] for w in words)
     prompt = f"""أنت مدقق لغوي محترف للعامية المصرية والمصطلحات التقنية.
-مهمتك تبدأ **بالاستماع الفعلي للصوت المرفق أولاً** قبل النظر لتهجئة Whisper، لأن Whisper يخطئ كثيراً في العامية المصرية (قد يسمع "أقل" كـ"أعلى" أو يشوّه آخر جملة في الفيديو).
+مهمتك تبدأ **بالاستماع الفعلي للصوت المرفق أولاً** قبل النظر لتهجئة Whisper، لأن Whisper يخطئ كثيراً في العامية المصرية (قد يسمع "أقل" كـ"أعلى" أو يشوّه العبارات السريعة).
 
 التفريغ المبدئي من Whisper (للتوقيت فقط — لا تثق به ضد ما تسمعه!):
 {json.dumps(words, ensure_ascii=False)}
@@ -993,7 +982,7 @@ def _proofread_words(
         _log("Audio-first Arabic/English proofreading complete.")
     else:
         try:
-            raw, _ = _llm_text_call(prompt, temperature=0.05)
+            raw, _ = _llm_text_call(prompt, temperature=0.05, json_mode=True)
         except Exception as e:
             _log(f"Proofread skipped ({e}); using raw transcript.")
             return words, raw_sentence
@@ -1026,11 +1015,7 @@ def _proofread_words(
         if len(fixed) == len(words):
             pairs = list(zip(words, fixed))
         elif abs(len(fixed) - len(words)) <= max(3, int(len(words) * 0.25)):
-            pairs = [
-                (item, item)
-                for item in fixed
-                if isinstance(item, dict) and "start" in item and "end" in item
-            ]
+            pairs = [(item, item) for item in fixed if isinstance(item, dict) and "start" in item and "end" in item]
             if not pairs:
                 return words, heard_text or raw_sentence
         else:
@@ -1048,11 +1033,8 @@ def _proofread_words(
             else:
                 step = (e - s) / len(parts)
                 for idx, part in enumerate(parts):
-                    expanded.append(
-                        {"word": part, "start": round(s + idx * step, 2), "end": round(s + (idx + 1) * step, 2)}
-                    )
+                    expanded.append({"word": part, "start": round(s + idx * step, 2), "end": round(s + (idx + 1) * step, 2)})
 
-        # Protect against accidentally wiping the tail/ending
         if not expanded or len(expanded) < max(3, int(len(words) * 0.7)):
             return words, heard_text or raw_sentence
         return expanded, heard_text or " ".join(w["word"] for w in expanded)
@@ -1060,13 +1042,29 @@ def _proofread_words(
         return words, heard_text or raw_sentence
 
 
+# ---------------------------------------------------------------------------
+# Director Planning & Pydantic Normalization (7 Deterministic Templates)
+# ---------------------------------------------------------------------------
+_VALID_TEMPLATES = {
+    "compare", "status_focus", "steps_flow", "concept_grid",
+    "code_terminal", "architecture_flow", "stat_hero",
+}
+
+
 def _sanitize_tone(val: Any) -> str:
     s = str(val or "accent").strip().lower()
     return s if s in {"positive", "negative", "warning", "accent", "neutral"} else "accent"
 
 
-def _normalize_plan(raw_dict: dict[str, Any], words: list[dict[str, Any]], duration: float) -> DirectorPlan:
-    pal_raw = raw_dict.get("palette") if isinstance(raw_dict.get("palette"), dict) else {}
+def _normalize_plan(
+    raw_dict: dict[str, Any],
+    words: list[dict[str, Any]],
+    duration: float,
+    brand_cfg: dict[str, Any],
+) -> DirectorPlan:
+    pal_raw = dict(raw_dict.get("palette") if isinstance(raw_dict.get("palette"), dict) else {})
+    if isinstance(brand_cfg.get("palette"), dict):
+        pal_raw.update(brand_cfg["palette"])
     try:
         palette = PaletteModel.model_validate(pal_raw)
     except Exception:
@@ -1082,7 +1080,7 @@ def _normalize_plan(raw_dict: dict[str, Any], words: list[dict[str, Any]], durat
         if layout not in {"full", "pip", "split", "full_graphic"}:
             layout = "pip"
         template = str(sc.get("template", "concept_grid")).strip()
-        if template not in {"compare", "status_focus", "steps_flow", "concept_grid"}:
+        if template not in _VALID_TEMPLATES:
             template = "concept_grid"
         zoom = str(sc.get("zoom", "none")).strip()
         if zoom not in {"in", "out", "none"}:
@@ -1117,12 +1115,14 @@ def _normalize_plan(raw_dict: dict[str, Any], words: list[dict[str, Any]], durat
         except Exception:
             g_lvl = 0.5
 
+        code_lines = [str(ln).rstrip() for ln in (sc.get("code_lines") or []) if str(ln).strip()][:7]
+
         cleaned.append(
             SceneModel(
                 id=f"s{idx + 1}",
-                layout=layout,  # type: ignore[arg-type]
+                layout=layout,      # type: ignore[arg-type]
                 template=template,  # type: ignore[arg-type]
-                zoom=zoom,  # type: ignore[arg-type]
+                zoom=zoom,          # type: ignore[arg-type]
                 start=round(s, 2),
                 end=round(e, 2),
                 title=_clean_mixed_phrase(str(sc.get("title", ""))),
@@ -1132,6 +1132,9 @@ def _normalize_plan(raw_dict: dict[str, Any], words: list[dict[str, Any]], durat
                 gauge_label=_clean_mixed_phrase(str(sc.get("gauge_label", "")))[:12],
                 gauge_caption=_clean_mixed_phrase(str(sc.get("gauge_caption", "")))[:14],
                 gauge_level=max(0.05, min(1.0, g_lvl)),
+                stat_value=_clean_mixed_phrase(str(sc.get("stat_value", "")))[:12],
+                stat_unit=_clean_mixed_phrase(str(sc.get("stat_unit", "")))[:32],
+                code_lines=code_lines,
                 cards=norm_cards,
                 visual_concept=str(sc.get("visual_concept", "")).strip(),
                 elements=[_clean_mixed_phrase(str(x)) for x in (sc.get("elements") or []) if str(x).strip()][:4],
@@ -1162,9 +1165,9 @@ def _normalize_plan(raw_dict: dict[str, Any], words: list[dict[str, Any]], durat
 
     merged[-1].end = round(duration, 2)
 
-    # Guard 1: Keep speaker visible on the opening hook (never hide behind full_graphic at s1)
+    # Guard 1: Keep speaker visible on opening hook
     if len(merged) >= 2 and merged[0].layout == "full_graphic":
-        has_content = bool(merged[0].title or merged[0].cards or merged[0].elements)
+        has_content = bool(merged[0].title or merged[0].cards or merged[0].elements or merged[0].code_lines)
         merged[0].layout = "pip" if has_content else "full"
         if merged[0].layout == "full":
             merged[0].zoom = "in"
@@ -1175,14 +1178,13 @@ def _normalize_plan(raw_dict: dict[str, Any], words: list[dict[str, Any]], durat
             if merged[i].layout == "full_graphic" and merged[i - 1].layout == "full_graphic":
                 merged[i].layout = "split"
 
-    # Guard 3: Avoid leaving bare `full` scenes back-to-back if they already have graphic content
+    # Guard 3: Ensure layout variety on clips >= 10s
     if duration >= 10.0 and len(merged) >= 3:
         for i in range(1, len(merged)):
             sc = merged[i]
-            has_content = bool(sc.title or sc.cards or sc.elements or sc.gauge_label)
+            has_content = bool(sc.title or sc.cards or sc.elements or sc.gauge_label or sc.code_lines or sc.stat_value)
             if sc.layout == "full" and has_content and merged[i - 1].layout == "full":
                 sc.layout = "split" if len(sc.cards) >= 2 else "pip"
-        # Ensure at least 2 distinct visual layouts when content exists
         vis = [s for s in merged if s.layout != "full"]
         if len(vis) == 1:
             for sc in merged[1:]:
@@ -1204,12 +1206,18 @@ def _direct_bespoke_plan(
     duration: float,
     style_note: str = "",
     heard_transcript: str = "",
+    brand_cfg: dict[str, Any] | None = None,
 ) -> DirectorPlan:
+    brand_cfg = brand_cfg or {}
+    combined_style = " | ".join(
+        x for x in (str(brand_cfg.get("style_note", "")).strip(), style_note.strip()) if x
+    )
     transcript_timed = " ".join(f"[{w['start']}s]{w['word']}" for w in words)
     source_truth = heard_transcript.strip() or " ".join(w["word"] for w in words)
-    prompt = f"""أنت Creative Director عالمي لإنتاج فيديوهات Reels تعليمية تقنية بأسلوب Vox و Ali Abdaal.
+
+    prompt = f"""أنت Creative Director عالمي لإنتاج فيديوهات Reels تعليمية تقنية بأسلوب Vox و Ali Abdaal و Fireship.
 مدة الفيديو: {duration:.2f} ثانية.
-ملاحظة المستخدم: {style_note or 'تصميم استوديو عالي التباين، منظم، متماثل بصرياً، وتنوّع ديناميكي حقيقي بين full و pip و split و full_graphic'}
+ملاحظة المستخدم: {combined_style or 'تصميم استوديو عالي التباين، منظم، متماثل بصرياً، وتنوّع ديناميكي حقيقي بين full و pip و split و full_graphic'}
 
 النص الصوتي المسموع حرفياً (المرجع الأساسي الأول للمعنى والكلمات):
 "{source_truth}"
@@ -1218,20 +1226,21 @@ def _direct_bespoke_plan(
 {transcript_timed[:6500]}
 
 قواعد حاسمة جداً:
-1. **إخراج حيّ وممتع (ممنوع الملل أو إخفاء المتحدث في البداية):**
-   - **المشهد الأول (`s1`):** يجب أن يكون المتحدث ظاهراً (`full` مع `zoom: "in"` أو `pip`) ليكون Hook إنساني جذاب — **ممنوع `full_graphic` في `s1`**.
-   - **تنوّع إلزامي بين الـ Layouts:** لأي فيديو مدته 10 ثوانٍ فأكثر، استخدم على الأقل **نوعين أو 3 أنواع مختلفة** من (`pip`, `split`, `full_graphic`) بعد البداية، ولا تترك أكثر من ~5 ثوانٍ متصلة `full` بدون جرافيك يخدم الشرح.
-   - ممنوع مشهدين `full_graphic` ورا بعض.
-   - املأ `title` و`cards` أو `elements` لكل مشهد حتى لو كان `pip` أو `split` أو `full_graphic`.
-2. **الدقة الدلالية واللغوية:** التزم بالنص الصوتي المسموع حرفياً! لا تقلب المعنى أبداً (مثلاً: لو الكلام عن "كواليتي أقل" أو "نت بطيء"، يجب أن تكون `tone`: "negative" أو "warning" و`gauge_label`: "LOW" و`gauge_level`: 0.25–0.35 وليس "HIGH/STABLE"!). استخدم عربية سليمة ("رهان المنصات الرقمية") ولا تلصق "ال" أو "الـ" قبل الإنجليزي، وغطِّ نهاية الفيديو بالكامل في `footer_note` (مثل "أحسن ما تقفل الفيديو" إن قيلت).
-3. **ممنوع اختلاق أي أرقام أو سرعات أو نسب** غير مذكورة حرفياً في الكلام.
-   - **الإيجاز والعناوين الذكية:** اجعل كل نقطة في `elements` و`footer_note` قصيرة ومباشرة (3 إلى 7 كلمات كحد أقصى — لا تنسخ جملة طويلة كاملة)، واستخدم عناوين محددة بالموضوع (مثل "VM مقابل الكونتينر" بدلاً من عناوين عامة مثل "المقارنة الأولى").
-4. **اختيار `template` لكل مشهد غير `full`:**
-   - `compare`: مقارنة حالتين (`cards` فيها عنصران متماثلان: title, subtitle, badge مثل "HIGH Quality"/"LOW Quality", icon, tone, level من 0.1 إلى 1.0).
-   - `status_focus`: فكرة/حالة واحدة مع `gauge_label` (مثل "LOW" أو "ON" أو "FAST") و`gauge_caption` (كلمة واحدة) و`gauge_level` (0.1..1.0) و`elements` (1–2 جملة من الكلام الحقيقي) و`footer_note`.
+1. **إخراج حيّ وممتع:**
+   - **المشهد الأول (`s1`):** يجب أن يظهر المتحدث (`full` مع `zoom: "in"` أو `pip`) — **ممنوع `full_graphic` في `s1`**.
+   - **تنوّع إلزامي:** لأي فيديو ≥ 10 ثوانٍ، استخدم على الأقل نوعين أو 3 أنواع مختلفة من (`pip`, `split`, `full_graphic`)، وممنوع مشهدين `full_graphic` متتاليين.
+2. **الدقة الدلالية واللغوية:** التزم بالمعنى الحرفي للصوت ولا تعكسه أبداً (لو الكلام عن "كواليتي أقل" أو "بطيء" استخدم `tone: "negative"` أو `"warning"` و`gauge_label: "LOW"`). استخدم عربية سليمة ولا تلصق "ال" أو "الـ" قبل الإنجليزي.
+3. **ممنوع اختلاق أي أرقام أو نسب أو سرعات** غير مذكورة حرفياً في الكلام.
+   - **الإيجاز والعناوين الذكية:** اجعل كل نقطة في `elements` و`footer_note` قصيرة ومباشرة (3 إلى 7 كلمات كحد أقصى — لا تنسخ جملة طويلة كاملة)، واستخدم عناوين محددة بالموضوع (مثل "VM مقابل الكونتينر" لا "المقارنة الأولى").
+4. **اختر `template` الأنسب من الـ 7 قوالب التالية لكل مشهد غير `full`:**
+   - `compare`: مقارنة حالتين (`cards` فيها عنصران متماثلان مع title, subtitle, badge, icon, tone, level).
+   - `architecture_flow`: مخطط معماري أو مسار بيانات (مثل Client -> API -> Server -> DB) مع 2–4 عُقد في `cards` (title, subtitle, badge مثل HTTPS/SQL/Kernel, icon, tone).
+   - `code_terminal`: عند ذكر أمر Terminal أو كود أو Config حقيقي (`code_lines`: 2–6 أسطر قصيرة واضحة، `subtitle`: اسم الملف أو bash).
+   - `stat_hero`: عند ذكر **رقم حقيقي صريح** في الصوت فقط (`stat_value` مثل "99.9%" أو "3x"، `stat_unit`، `elements`).
+   - `status_focus`: التركيز على حالة أو فكرة (`gauge_label`, `gauge_caption`, `gauge_level`, `elements`, `footer_note`).
    - `steps_flow`: خطوات متسلسلة (2–4 عناصر داخل `cards`).
-   - `concept_grid`: شبكة أفكار (2–4 عناصر داخل `cards`).
-5. **الإيقاع:** كل مشهد بين 2.5 و6 ثوانٍ تقريباً. الأيقونات المسموحة: `wifi|video|zap|cloud|shield|db|net|code|chart|layer|server`.
+   - `concept_grid`: شبكة مفاهيم (2–4 عناصر داخل `cards`).
+5. **الإيقاع:** كل مشهد بين 2.5 و6.5 ثوانٍ. الأيقونات المسموحة: `wifi|video|zap|cloud|shield|db|net|code|chart|layer|server`.
 
 أخرج JSON Object واحد فقط بالشكل التالي:
 {{
@@ -1241,23 +1250,27 @@ def _direct_bespoke_plan(
     {{
       "id": "s1",
       "layout": "full|pip|split|full_graphic",
-      "template": "compare|status_focus|steps_flow|concept_grid",
+      "template": "compare|status_focus|steps_flow|concept_grid|code_terminal|architecture_flow|stat_hero",
       "zoom": "in|out|none",
       "start": 0.0,
       "end": 3.5,
-      "title": "عنوان سليم لغوياً 2-4 كلمات",
+      "title": "عنوان محدد 2-4 كلمات",
       "subtitle": "",
-      "icon": "wifi",
+      "icon": "server",
       "tone": "positive|negative|warning|accent|neutral",
       "gauge_label": "",
       "gauge_caption": "",
       "gauge_level": 0.5,
+      "stat_value": "",
+      "stat_unit": "",
+      "code_lines": [],
       "cards": [{{"title": "...", "subtitle": "...", "badge": "...", "icon": "...", "tone": "...", "level": 0.8}}],
       "elements": ["..."],
       "footer_note": ""
     }}
   ]
 }}"""
+
     raw_dict: dict[str, Any] = {}
     last_err = ""
     for attempt in range(2):
@@ -1279,14 +1292,13 @@ def _direct_bespoke_plan(
 
     if not raw_dict.get("scenes"):
         raise RuntimeError(f"Director LLM failed to produce valid scenes JSON after 2 attempts: {last_err}")
-    return _normalize_plan(raw_dict, words, duration)
+    return _normalize_plan(raw_dict, words, duration, brand_cfg)
 
 
 # ---------------------------------------------------------------------------
-# Subtle Local Transition SFX Synthesizer (no external files required)
+# Subtle Local Transition SFX Synthesizer
 # ---------------------------------------------------------------------------
 def _build_sfx_track(plan: DirectorPlan, duration: float, out_wav: Path) -> bool:
-    """Synthesizes subtle low-volume transition whooshes and pops aligned to scene cuts."""
     if len(plan.scenes) <= 1 or duration <= 0.5:
         return False
     sr = 44100
@@ -1305,7 +1317,6 @@ def _build_sfx_track(plan: DirectorPlan, duration: float, out_wav: Path) -> bool
         if k < 16:
             return
         noise = rng.normal(0.0, 1.0, k).astype(np.float32)
-        # Simple 2-pass moving average for soft warm air whoosh (not harsh white noise)
         kernel = np.hanning(31).astype(np.float32)
         kernel /= kernel.sum()
         soft = np.convolve(noise, kernel, mode="same")
@@ -1340,7 +1351,6 @@ def _build_sfx_track(plan: DirectorPlan, duration: float, out_wav: Path) -> bool
     peak = float(np.max(np.abs(buf)))
     if peak < 1e-4:
         return False
-    # Attenuate gently so voice remains dominant
     if peak > 0.18:
         buf *= 0.18 / peak
     pcm = np.clip(buf * 32767.0, -32767, 32767).astype(np.int16)
@@ -1355,104 +1365,27 @@ def _build_sfx_track(plan: DirectorPlan, duration: float, out_wav: Path) -> bool
 
 
 # ---------------------------------------------------------------------------
-# TSX Generation + TypeScript Validation + Visual Judge
+# TSX Wiring & Visual Judge QA
 # ---------------------------------------------------------------------------
-def _strip_code_fences(raw: str) -> str:
-    m = re.search(r"```(?:tsx|typescript|ts|jsx)?\s*(.*?)```", raw, flags=re.S)
-    return (m.group(1) if m else raw).strip()
-
-
 def _check_tsc(hw: HardwareProfile) -> tuple[bool, str]:
-    res = subprocess.run(
-        [hw.npx_bin, "tsc", "--noEmit"],
-        cwd=str(STUDIO_DIR),
-        capture_output=True,
-        text=True,
-    )
+    res = subprocess.run([hw.npx_bin, "tsc", "--noEmit"], cwd=str(STUDIO_DIR), capture_output=True, text=True)
     return res.returncode == 0, (res.stdout + "\n" + res.stderr).strip()
 
 
-TEMPLATE_WRAPPER_TSX = """import React from "react";
-import { StudioScene, StudioSceneProps } from "./StudioScenes";
-
-export type GeneratedSceneProps = StudioSceneProps;
-
-export const GeneratedScene: React.FC<GeneratedSceneProps> = (props) => {
-  return <StudioScene {...props} />;
-};
-"""
-
-
-def _generate_scenes_tsx(plan: DirectorPlan, hw: HardwareProfile, feedback: str = "") -> tuple[bool, str]:
+def _activate_studio_template(hw: HardwareProfile) -> bool:
     target = SRC_DIR / "GeneratedScenes.tsx"
-    render_mode = os.environ.get("STUDIO_RENDER_MODE", "template").strip().lower()
-    if render_mode != "custom":
-        target.write_text(TEMPLATE_WRAPPER_TSX, encoding="utf-8")
-        ok, err = _check_tsc(hw)
-        if ok:
-            _log("Deterministic StudioScenes template active (TSC OK).")
-            return True, TEMPLATE_WRAPPER_TSX
-        _log(f"StudioScenes TSC error ({err[:260]}); using fallback.")
-        target.write_text(FALLBACK_GENERATED_TSX, encoding="utf-8")
-        return False, FALLBACK_GENERATED_TSX
-
-    visual_scenes = [s.model_dump(exclude={"words"}) for s in plan.scenes if s.layout != "full"]
-    if not visual_scenes:
-        target.write_text(FALLBACK_GENERATED_TSX, encoding="utf-8")
-        return True, FALLBACK_GENERATED_TSX
-
-    feedback_block = (
-        f"\nملاحظات المراجع البصري (عالجها كلها بصرامة في النسخة الجديدة):\n{feedback}\n"
-        if feedback
-        else ""
-    )
-    plan_json = json.dumps(
-        {"palette": plan.palette.model_dump(), "scenes": visual_scenes}, ensure_ascii=False, indent=2
-    )
-    prompt = (
-        SCENE_CODER_PROMPT_TEMPLATE
-        .replace("__PLAN_JSON__", plan_json)
-        .replace("__FEEDBACK_BLOCK__", feedback_block)
-        .replace("__STAGE_BOUNDS__", STAGE_BOUNDS_GUIDE)
-    )
-
-    _log("Generating bespoke 1080x1920 Motion Graphics TSX...")
-    raw, _ = _llm_text_call(prompt, temperature=0.25)
-    code = _strip_code_fences(raw)
-    target.write_text(code, encoding="utf-8")
-
-    for attempt in range(3):
-        ok, err = _check_tsc(hw)
-        code_no_comments = re.sub(r"//.*", "", code)
-        if re.search(r"\b(?:localFrame|frame)\s*%", code_no_comments):
-            ok = False
-            err = (err + "\nLINT ERROR: Never use modulo (%) on localFrame/frame for bars or gauges. Use monotonic clamped anim(localFrame, start, end, 'out').").strip()
-        if ok:
-            _log("GeneratedScenes.tsx passed TypeScript check & animation lint.")
-            return True, code
-        if attempt == 2:
-            break
-        _log(f"Auto-fixing TSX compile error (attempt {attempt + 1}): {err[:220].replace(chr(10), ' ')}")
-        fix_prompt = (
-            "أصلح أخطاء TypeScript التالية في ملف `GeneratedScenes.tsx` وأعد إخراج الكود الكامل المعدّل داخل ```tsx ... ``` فقط:\n\n"
-            f"الأخطاء:\n{err[:2500]}\n\nالكود الحالي:\n```tsx\n{code}\n```"
-        )
-        fixed_raw, _ = _llm_text_call(fix_prompt, temperature=0.1)
-        code = _strip_code_fences(fixed_raw)
-        target.write_text(code, encoding="utf-8")
-
-    _log("Falling back to safe motion scene component.")
+    target.write_text(TEMPLATE_WRAPPER_TSX, encoding="utf-8")
+    ok, err = _check_tsc(hw)
+    if ok:
+        _log("Deterministic StudioScenes (7 templates) active — TSC OK.")
+        return True
+    _log(f"StudioScenes TSC error ({err[:280]}); using safe fallback.")
     target.write_text(FALLBACK_GENERATED_TSX, encoding="utf-8")
-    return False, FALLBACK_GENERATED_TSX
+    return False
 
 
 def _visual_judge_and_refine(
-    plan: DirectorPlan,
-    props: dict[str, Any],
-    props_file: Path,
-    hw: HardwareProfile,
-    cached_tsx: Path,
-    fps: int = 30,
+    plan: DirectorPlan, props: dict[str, Any], props_file: Path, hw: HardwareProfile, fps: int = 30
 ) -> None:
     if not _find_gemini_api_key():
         return
@@ -1460,7 +1393,6 @@ def _visual_judge_and_refine(
     if not visual_scenes:
         return
 
-    # Sample entrance (+0.55s) AND late progression (up to 4 frames for 2x2 sheet)
     sample_frames: list[int] = []
     if len(visual_scenes) == 1:
         s = visual_scenes[0]
@@ -1476,7 +1408,7 @@ def _visual_judge_and_refine(
         sample_frames.append(max(1, int(round((last_s.start + (last_s.end - last_s.start) * 0.78) * fps))))
     sample_frames = sorted(set(sample_frames))
     transcript_ref = " | ".join(
-        f"{s.id} ({s.layout}): " + " ".join(str(w.get("word", "")) for w in s.words)
+        f"{s.id} ({s.layout}/{s.template}): " + " ".join(str(w.get("word", "")) for w in s.words)
         for s in visual_scenes
     )
 
@@ -1491,9 +1423,7 @@ def _visual_judge_and_refine(
                     hw.npx_bin, "remotion", "still", "src/index.ts", "ReelVideo",
                     str(out_png), f"--frame={fnum}", f"--props={props_file}",
                 ],
-                cwd=str(STUDIO_DIR),
-                capture_output=True,
-                text=True,
+                cwd=str(STUDIO_DIR), capture_output=True, text=True,
             )
             if res.returncode == 0 and out_png.exists():
                 imgs.append(out_png)
@@ -1514,19 +1444,18 @@ def _visual_judge_and_refine(
             cmd += ["-filter_complex", fc, "-q:v", "4", str(sheet)]
             subprocess.run(cmd, check=True)
 
-        judge_prompt = f"""You are a strict Motion Graphics Creative Director reviewing 4 preview frames (entrance + late frames) of a 9:16 (1080x1920) vertical video.
+        judge_prompt = f"""You are a strict Motion Graphics Creative Director reviewing preview frames of a 9:16 (1080x1920) vertical video.
 Spoken script reference per scene:
 {transcript_ref}
 
-Check 5 critical things (deduct >=15 points for any violation):
-1. SPEAKER FACE FRAMING (in PiP circle & Split-Screen): Full head and eyes centered? Negative "face_y_shift" (-15..-22) if top of head is cut off; positive (+12) if excessive empty wall; else 0.
-2. NO BLANK ENTRANCE: Main graphic card MUST already be visible in the early entrance frame (NOT an empty dark stage with just a title).
-3. NO REGRESSED PROGRESS BAR: Bars/gauges must NOT jump backwards between earlier and later frames of the same scene.
-4. FACTUAL & VERBATIM MATCH: Flag hallucinated numbers (GB/s, 85%), asymmetric comparison labels (e.g. FAST vs LOW Quality without HIGH Quality), or misquoted Arabic words vs the spoken script above.
-5. GRAPHIC SCALE & STAGE FILL: Bold readable text (>=28px), ~75-85% visual balance, crisp RTL Arabic with clean English (no "ال" glued to English words).
+Check 4 things:
+1. SPEAKER FACE FRAMING (in PiP circle & Split-Screen): Full head and eyes centered? Negative "face_y_shift" (-15..-22) if cut off at top; positive (+12) if way too much empty wall above head; else 0.
+2. NO BLANK ENTRANCE: Main graphic card visible immediately.
+3. FACTUAL & VERBATIM CLEANLINESS: No hallucinated numbers or reversed meaning.
+4. LEGIBILITY & STAGE FILL: Crisp Arabic + clean English, no overflow.
 
 Return ONLY JSON:
-{{"score": <0-100>, "face_y_shift": <integer -25..25>, "issues": ["specific fix 1", "specific fix 2"]}}"""
+{{"score": <0-100>, "face_y_shift": <integer -25..25>, "issues": ["specific fix 1"]}}"""
 
         raw = _vision_call(judge_prompt, sheet)
         m = re.search(r"\{.*\}", raw, flags=re.S)
@@ -1536,27 +1465,18 @@ Return ONLY JSON:
         score = int(verdict.get("score", 90))
         face_shift = int(verdict.get("face_y_shift", 0))
         issues = verdict.get("issues") or []
-        if plan.scenes and plan.scenes[0].layout == "full_graphic":
-            issues.append("Opening scene hides speaker behind full_graphic.")
-            score = min(score, 80)
-        total_dur = plan.scenes[-1].end if plan.scenes else 0.0
-        if total_dur >= 10.0 and len({s.layout for s in plan.scenes if s.layout != "full"}) < 2:
-            issues.append("Low visual layout diversity for clip >= 10s.")
-            score = min(score, 82)
         _log(f"Visual Judge score: {score}/100 | face_y_shift: {face_shift} | issues: {issues}")
 
         if abs(face_shift) >= 4:
             cur_y = float(props.get("faceAnchor", {}).get("y", 42.0))
             new_y = round(max(18.0, min(60.0, cur_y + face_shift)), 1)
             props["faceAnchor"]["y"] = new_y
+            for sc_dict in props.get("scenes", []):
+                if isinstance(sc_dict.get("faceAnchor"), dict):
+                    sy = float(sc_dict["faceAnchor"].get("y", cur_y))
+                    sc_dict["faceAnchor"]["y"] = round(max(18.0, min(60.0, sy + face_shift)), 1)
             props_file.write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
             _log(f"Auto-corrected faceAnchor.y: {cur_y}% -> {new_y}%")
-
-        if score < 86 and issues and os.environ.get("STUDIO_RENDER_MODE", "template").strip().lower() == "custom":
-            _log("Auto-upgrading visuals based on Judge feedback...")
-            ok, tsx_code = _generate_scenes_tsx(plan, hw, feedback="\n".join(f"- {x}" for x in issues))
-            if ok:
-                cached_tsx.write_text(tsx_code, encoding="utf-8")
     except Exception as e:
         _log(f"Visual Judge skipped: {e}")
     finally:
@@ -1571,6 +1491,7 @@ def render_reel(
     language: str = "ar",
     whisper_model: str = "auto",
     style_note: str = "",
+    brand_handle: str = "",
     enhance_audio: bool = True,
     trim_silence: bool = True,
     enable_judge: bool = True,
@@ -1585,10 +1506,13 @@ def render_reel(
         return {"status": "error", "message": f"Remotion is not installed in {STUDIO_DIR}"}
 
     hw = _detect_hardware()
+    brand_cfg = _load_brand_config()
+    resolved_handle = brand_handle.strip() or str(brand_cfg.get("handle", "")).strip()
+
     _log(
         f"Hardware: {hw.os_name} | CPU={hw.cpu_threads} | RAM_free={hw.ram_available_gb}GB | "
         f"GPU={hw.gpu_name} ({hw.gpu_vram_mb}MB) | Encoder={hw.video_encoder} | "
-        f"Whisper={hw.whisper_device}/{hw.whisper_compute} | Concurrency={hw.remotion_concurrency}"
+        f"Whisper={hw.whisper_device}/{hw.whisper_compute}:{hw.default_whisper_model} | Concurrency={hw.remotion_concurrency}"
     )
 
     video = Path(video_path).expanduser().resolve()
@@ -1601,7 +1525,6 @@ def render_reel(
     out_video = _next_output_path(video, suffix="_STUDIO")
     fps = 60 if int(fps) >= 50 else 30
 
-    # Fast path: re-render current props.json & GeneratedScenes.tsx without re-running Whisper/AI
     if rerender_only and props_file.exists() and (PUBLIC_DIR / "input.mp4").exists():
         _log(f"Re-rendering existing props.json -> {out_video.name}...")
         subprocess.run(
@@ -1611,8 +1534,7 @@ def render_reel(
                 f"--concurrency={hw.remotion_concurrency}",
                 "--codec=h264", "--pixel-format=yuv420p", f"--crf={crf}", "--audio-codec=aac",
             ],
-            cwd=str(STUDIO_DIR),
-            check=True,
+            cwd=str(STUDIO_DIR), check=True,
         )
         props = json.loads(props_file.read_text(encoding="utf-8"))
         return {
@@ -1623,12 +1545,11 @@ def render_reel(
             "props_json": str(props_file),
         }
 
-    # Build deterministic content-addressed cache folder
     vid_hash = _fast_file_hash(video)
     color_grade = os.environ.get("STUDIO_COLOR_GRADE", "studio_v2").strip().lower()
-    render_mode = os.environ.get("STUDIO_RENDER_MODE", "template").strip().lower()
     proc_sig = _short_hash(f"t={trim_silence}|e={enhance_audio}|fps={fps}|cg={color_grade}")
-    style_sig = _short_hash(f"v3.1|{render_mode}|{style_note.strip()}")
+    brand_sig = _short_hash(json.dumps(brand_cfg, sort_keys=True)) if brand_cfg else "nobrand"
+    style_sig = _short_hash(f"v4.0|{brand_sig}|{style_note.strip()}")
     resolved_model = hw.default_whisper_model if whisper_model in ("", "auto") else whisper_model
 
     cache_dir = CACHE_ROOT / f"{vid_hash}_{proc_sig}"
@@ -1641,10 +1562,9 @@ def render_reel(
     cached_meta = cache_dir / "meta.json"
     cached_face = cache_dir / "face_anchor.json"
     cached_raw_words = asr_cache_dir / f"words_raw_{language}_{resolved_model}.json"
-    cached_words = asr_cache_dir / f"words_proof_v31_{language}_{resolved_model}.json"
-    cached_heard = asr_cache_dir / f"heard_v31_{language}_{resolved_model}.txt"
+    cached_words = asr_cache_dir / f"words_proof_v4_{language}_{resolved_model}.json"
+    cached_heard = asr_cache_dir / f"heard_v4_{language}_{resolved_model}.txt"
     cached_plan = cache_dir / f"plan_{language}_{resolved_model}_{style_sig}.json"
-    cached_tsx = cache_dir / f"GeneratedScenes_{language}_{resolved_model}_{style_sig}.tsx"
 
     # Stage 1: Probe + Preprocess
     if not force_rebuild and cached_video.exists() and cached_meta.exists():
@@ -1659,11 +1579,10 @@ def render_reel(
         meta = _probe_video_meta(cached_video, hw.ffprobe_bin)
         cached_meta.write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
-    input_copy = PUBLIC_DIR / "input.mp4"
-    shutil.copy2(cached_video, input_copy)
+    shutil.copy2(cached_video, PUBLIC_DIR / "input.mp4")
     duration = float(meta["duration"])
 
-    # Stage 2: Face Anchor
+    # Stage 2: Global Face Anchor
     if not force_rebuild and cached_face.exists():
         face_anchor = json.loads(cached_face.read_text(encoding="utf-8"))
         _log(f"Cache hit: face_anchor={face_anchor}")
@@ -1671,7 +1590,7 @@ def render_reel(
         face_anchor = _detect_face_anchor(cached_video, duration, hw)
         cached_face.write_text(json.dumps(face_anchor, indent=2), encoding="utf-8")
 
-    # Stage 3: Transcription + Proofreading
+    # Stage 3: Transcription + Audio-First Proofreading
     heard_transcript = ""
     if not meta.get("has_audio", True):
         words: list[dict[str, Any]] = []
@@ -1693,35 +1612,24 @@ def render_reel(
             cached_heard.write_text(heard_transcript, encoding="utf-8")
             _log(f"Heard transcript: {heard_transcript}")
 
-    # Stage 4: Director Plan (Pydantic validated)
+    # Stage 4: Director Plan + Dynamic Per-Scene Face Tracking
     if not force_rebuild and cached_plan.exists():
         plan = DirectorPlan.model_validate(json.loads(cached_plan.read_text(encoding="utf-8")))
         _log(f"Cache hit: director plan ({len(plan.scenes)} scenes).")
     else:
-        plan = _direct_bespoke_plan(words, duration, style_note=style_note, heard_transcript=heard_transcript)
+        plan = _direct_bespoke_plan(
+            words, duration, style_note=style_note, heard_transcript=heard_transcript, brand_cfg=brand_cfg
+        )
+        _attach_scene_face_anchors(cached_video, plan, face_anchor)
         cached_plan.write_text(json.dumps(plan.model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # Stage 5: Motion Graphics TSX
-    if not force_rebuild and cached_tsx.exists():
-        _log("Cache hit: GeneratedScenes.tsx.")
-        (SRC_DIR / "GeneratedScenes.tsx").write_text(cached_tsx.read_text(encoding="utf-8"), encoding="utf-8")
-        ok, err = _check_tsc(hw)
-        if not ok:
-            _log(f"Cached TSX failed tsc; regenerating ({err[:180]})...")
-            ok, tsx_code = _generate_scenes_tsx(plan, hw)
-            if ok:
-                cached_tsx.write_text(tsx_code, encoding="utf-8")
-    else:
-        ok, tsx_code = _generate_scenes_tsx(plan, hw)
-        if ok:
-            cached_tsx.write_text(tsx_code, encoding="utf-8")
+    # Stage 5: Activate Deterministic StudioScenes (7 templates)
+    _activate_studio_template(hw)
 
-    # Stage 6: Optional Subtle SFX & BGM
+    # Stage 6: SFX & BGM
     sfx_file = ""
-    if enable_sfx:
-        sfx_path = PUBLIC_DIR / "sfx.wav"
-        if _build_sfx_track(plan, duration, sfx_path):
-            sfx_file = "sfx.wav"
+    if enable_sfx and _build_sfx_track(plan, duration, PUBLIC_DIR / "sfx.wav"):
+        sfx_file = "sfx.wav"
     bgm_file = "bgm.mp3" if (PUBLIC_DIR / "bgm.mp3").exists() else ""
 
     props = {
@@ -1729,6 +1637,7 @@ def render_reel(
         "bgmFile": bgm_file,
         "sfxFile": sfx_file,
         "fps": fps,
+        "brandHandle": resolved_handle,
         "sourceWidth": int(meta["width"]),
         "sourceHeight": int(meta["height"]),
         "faceAnchor": face_anchor,
@@ -1744,7 +1653,7 @@ def render_reel(
 
     # Stage 7: Visual Judge QA
     if enable_judge:
-        _visual_judge_and_refine(plan, props, props_file, hw, cached_tsx, fps=fps)
+        _visual_judge_and_refine(plan, props, props_file, hw, fps=fps)
 
     # Stage 8: Final Remotion Render
     _log(f"Rendering {props['durationInFrames']} frames @ {fps}fps -> {out_video.name}...")
@@ -1759,8 +1668,7 @@ def render_reel(
             f"--crf={crf}",
             "--audio-codec=aac",
         ],
-        cwd=str(STUDIO_DIR),
-        check=True,
+        cwd=str(STUDIO_DIR), check=True,
     )
 
     return {
@@ -1773,17 +1681,19 @@ def render_reel(
         "face_anchor": props["faceAnchor"],
         "scenes_count": len(plan.scenes),
         "layouts": [s.layout for s in plan.scenes],
+        "templates": [s.template for s in plan.scenes if s.layout != "full"],
         "cache_dir": str(cache_dir),
         "props_json": str(props_file),
     }
 
 
 def _build_cli() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="NovaShell Video Studio Engine v2")
+    p = argparse.ArgumentParser(description="NovaShell Video Studio Engine v4.0")
     p.add_argument("video_path", nargs="?", default="", help="Path to source video")
     p.add_argument("--language", default="ar")
     p.add_argument("--whisper-model", default="auto", help="auto|tiny|base|small|medium|large-v3-turbo")
     p.add_argument("--style-note", default="")
+    p.add_argument("--brand-handle", default="")
     p.add_argument("--fps", type=int, default=30, choices=[30, 60])
     p.add_argument("--crf", type=int, default=18)
     p.add_argument("--enhance-audio", default=True, action=argparse.BooleanOptionalAction)
@@ -1800,8 +1710,7 @@ def _build_cli() -> argparse.ArgumentParser:
 if __name__ == "__main__":
     args = _build_cli().parse_args()
     if args.probe_only:
-        hw_info = asdict(_detect_hardware())
-        print(json.dumps(hw_info, indent=2))
+        print(json.dumps(asdict(_detect_hardware()), indent=2))
         sys.exit(0)
     if not args.video_path and not args.rerender_only:
         print(json.dumps({"status": "error", "message": "Provide video_path or --rerender-only"}))
@@ -1812,6 +1721,7 @@ if __name__ == "__main__":
             language=args.language,
             whisper_model=args.whisper_model,
             style_note=args.style_note,
+            brand_handle=args.brand_handle,
             enhance_audio=args.enhance_audio,
             trim_silence=args.trim_silence,
             enable_judge=args.enable_judge,

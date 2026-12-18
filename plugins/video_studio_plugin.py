@@ -10,10 +10,7 @@ _RESULT_MARKER = "__NOVA_RESULT__:"
 
 
 def _studio_python() -> Path | None:
-    for rel in (
-        "video_studio/.venv/bin/python",
-        "video_studio/.venv/Scripts/python.exe",
-    ):
+    for rel in ("video_studio/.venv/bin/python", "video_studio/.venv/Scripts/python.exe"):
         cand = _NOVA_HOME / rel
         if cand.exists():
             return cand
@@ -26,6 +23,7 @@ def video_studio_create_reel(
     language: str = "ar",
     whisper_model: str = "auto",
     style_note: str = "",
+    brand_handle: str = "",
     enhance_audio: bool = True,
     trim_silence: bool = True,
     enable_judge: bool = True,
@@ -35,16 +33,15 @@ def video_studio_create_reel(
     force_rebuild: bool = False,
     rerender_only: bool = False,
 ) -> dict:
-    """Autonomously edits a raw video into a studio-grade 9:16 1080x1920 MP4 using hardware-aware faster-whisper, local multi-frame face centering, Pydantic-validated scene planning, custom Remotion SVG graphics, optional subtle SFX, stage caching, and Visual Judge QA."""
+    """Autonomously edits a raw video into a studio-grade 9:16 1080x1920 MP4 using hardware-aware faster-whisper, per-scene dynamic face tracking, 7 deterministic Remotion motion-graphic templates (compare, status_focus, steps_flow, concept_grid, code_terminal, architecture_flow, stat_hero), optional auto-ducked BGM + subtle SFX, brand.json identity, stage caching, and Visual Judge QA."""
     py = _studio_python()
     if py and _ENGINE_PATH.exists():
         cmd = [
-            str(py),
-            str(_ENGINE_PATH),
-            video_path,
+            str(py), str(_ENGINE_PATH), video_path,
             "--language", language,
             "--whisper-model", whisper_model,
             "--style-note", style_note,
+            "--brand-handle", brand_handle,
             "--fps", str(60 if int(fps) >= 50 else 30),
             "--enhance-audio" if enhance_audio else "--no-enhance-audio",
             "--trim-silence" if trim_silence else "--no-trim-silence",
@@ -63,7 +60,6 @@ def video_studio_create_reel(
             return {"status": "error", "message": tail or f"Engine exited with code {proc.returncode}"}
         return {"status": "ok", "output": proc.stdout[-800:].strip()}
 
-    # Fallback: in-process call if isolated venv was not created yet
     if str(_NOVA_HOME) not in sys.path:
         sys.path.insert(0, str(_NOVA_HOME))
     from core import video_studio_engine
@@ -73,6 +69,7 @@ def video_studio_create_reel(
         language=language,
         whisper_model=whisper_model,
         style_note=style_note,
+        brand_handle=brand_handle,
         enhance_audio=enhance_audio,
         trim_silence=trim_silence,
         enable_judge=enable_judge,

@@ -7,7 +7,6 @@ import {
   useCurrentFrame,
   useVideoConfig,
   interpolate,
-  Easing,
 } from "remotion";
 import { ARABIC_FONT, LATIN_FONT, DynamicPalette, DEFAULT_PALETTE, anim } from "./motionKit";
 import { GeneratedScene } from "./GeneratedScenes";
@@ -27,6 +26,7 @@ export interface SceneItem {
   title?: string;
   visual_concept?: string;
   elements?: string[];
+  faceAnchor?: { x: number; y: number };
   [key: string]: any;
 }
 
@@ -35,6 +35,7 @@ export interface ReelProps {
   bgmFile?: string;
   sfxFile?: string;
   fps?: number;
+  brandHandle?: string;
   sourceWidth?: number;
   sourceHeight?: number;
   faceAnchor?: { x: number; y: number };
@@ -64,52 +65,20 @@ const LAYOUT_BOX: Record<
   }
 > = {
   full: {
-    top: 0,
-    right: 0,
-    width: 1080,
-    height: 1920,
-    radius: 0,
-    border: 0,
-    bgOpacity: 0,
-    videoOpacity: 1,
-    targetFaceY: 42,
-    extraScale: 1.0,
+    top: 0, right: 0, width: 1080, height: 1920, radius: 0, border: 0,
+    bgOpacity: 0, videoOpacity: 1, targetFaceY: 42, extraScale: 1.0,
   },
   pip: {
-    top: 86,
-    right: 64,
-    width: 340,
-    height: 340,
-    radius: 170,
-    border: 8,
-    bgOpacity: 1,
-    videoOpacity: 1,
-    targetFaceY: 44,
-    extraScale: 1.12,
+    top: 86, right: 64, width: 340, height: 340, radius: 170, border: 8,
+    bgOpacity: 1, videoOpacity: 1, targetFaceY: 44, extraScale: 1.12,
   },
   split: {
-    top: 1005,
-    right: 54,
-    width: 972,
-    height: 625,
-    radius: 34,
-    border: 6,
-    bgOpacity: 1,
-    videoOpacity: 1,
-    targetFaceY: 40,
-    extraScale: 1.0,
+    top: 1005, right: 54, width: 972, height: 625, radius: 34, border: 6,
+    bgOpacity: 1, videoOpacity: 1, targetFaceY: 40, extraScale: 1.0,
   },
   full_graphic: {
-    top: 120,
-    right: 120,
-    width: 240,
-    height: 240,
-    radius: 120,
-    border: 6,
-    bgOpacity: 1,
-    videoOpacity: 0,
-    targetFaceY: 42,
-    extraScale: 1.2,
+    top: 120, right: 120, width: 240, height: 240, radius: 120, border: 6,
+    bgOpacity: 1, videoOpacity: 0, targetFaceY: 42, extraScale: 1.2,
   },
 };
 
@@ -131,13 +100,11 @@ const computeObjectPosition = (
   let posY = 50;
 
   if (boxAspect > srcAspect + 0.02) {
-    // Container is wider than source video -> vertical overflow exists
     const scaledH = boxW / srcAspect;
     const overflowY = Math.max(1, scaledH - boxH);
     const rawY = (((faceY / 100) * scaledH - (targetFaceY / 100) * boxH) / overflowY) * 100;
     posY = Math.max(0, Math.min(100, rawY));
   } else if (srcAspect > boxAspect + 0.02) {
-    // Source video is wider than container (e.g. 16:9 in 9:16) -> horizontal overflow exists
     const scaledW = boxH * srcAspect;
     const overflowX = Math.max(1, scaledW - boxW);
     const rawX = (((faceX / 100) * scaledW - 0.5 * boxW) / overflowX) * 100;
@@ -147,13 +114,28 @@ const computeObjectPosition = (
   return `${posX.toFixed(1)}% ${posY.toFixed(1)}%`;
 };
 
+const computeBgmVolume = (sec: number, words: WordItem[]): number => {
+  if (!words || words.length === 0) return 0.1;
+  let minDist = 99;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (sec >= w.start && sec <= w.end) return 0.045;
+    const d = sec < w.start ? w.start - sec : sec - w.end;
+    if (d < minDist) minDist = d;
+  }
+  if (minDist <= 0.15) return 0.045;
+  if (minDist >= 0.55) return 0.13;
+  const t = (minDist - 0.15) / 0.4;
+  return 0.045 + t * (0.13 - 0.045);
+};
+
 const buildCaptionChunks = (words: WordItem[]): WordItem[][] => {
   const chunks: WordItem[][] = [];
   let buf: WordItem[] = [];
   let chars = 0;
   for (const w of words) {
     const len = w.word.length;
-    if (buf.length > 0 && (buf.length >= 4 || chars + len > 25)) {
+    if (buf.length > 0 && (buf.length >= 4 || chars + len > 24)) {
       chunks.push(buf);
       buf = [];
       chars = 0;
@@ -175,9 +157,10 @@ export const ReelVideo: React.FC<ReelProps> = ({
   videoFile,
   bgmFile,
   sfxFile,
+  brandHandle = "",
   sourceWidth = 1080,
   sourceHeight = 1920,
-  faceAnchor = { x: 50, y: 44 },
+  faceAnchor = { x: 50, y: 42 },
   palette: customPalette,
   keywords = [],
   showCaptions = false,
@@ -194,9 +177,7 @@ export const ReelVideo: React.FC<ReelProps> = ({
       ? scenes
       : [{ id: "s0", layout: "full", zoom: "in", start: 0, end: durationInFrames / fps }];
 
-  let sceneIdx = normalizedScenes.findIndex(
-    (s) => currentSec >= s.start && currentSec < s.end
-  );
+  let sceneIdx = normalizedScenes.findIndex((s) => currentSec >= s.start && currentSec < s.end);
   if (sceneIdx === -1) sceneIdx = normalizedScenes.length - 1;
 
   const currScene = normalizedScenes[sceneIdx];
@@ -210,7 +191,7 @@ export const ReelVideo: React.FC<ReelProps> = ({
   const localFrame = Math.max(0, frame - sceneStartFrame);
 
   const layoutChanged = prevLayout !== currLayout;
-  const transFrames = Math.max(12, Math.min(26, Math.floor(sceneFrames * 0.22)));
+  const transFrames = Math.max(10, Math.min(22, Math.floor(sceneFrames * 0.2)));
   const morphT = layoutChanged ? anim(localFrame, 0, transFrames, "inOut") : 1;
 
   const splitBox = showCaptions
@@ -235,21 +216,24 @@ export const ReelVideo: React.FC<ReelProps> = ({
   let zoomScale = 1;
   if (currLayout === "full") {
     const zProg = anim(localFrame, 0, sceneFrames, "inOut");
-    if (currScene.zoom === "in") zoomScale = interpolate(zProg, [0, 1], [1.0, 1.08]);
-    else if (currScene.zoom === "out") zoomScale = interpolate(zProg, [0, 1], [1.08, 1.0]);
+    if (currScene.zoom === "in") zoomScale = interpolate(zProg, [0, 1], [1.0, 1.07]);
+    else if (currScene.zoom === "out") zoomScale = interpolate(zProg, [0, 1], [1.07, 1.0]);
   }
   const finalVideoScale = baseExtraScale * zoomScale;
 
+  // Dynamic per-scene face centering with smooth pan between scenes
+  const prevAnchor = prevScene?.faceAnchor || faceAnchor;
+  const currAnchor = currScene?.faceAnchor || faceAnchor;
+  const panT = anim(localFrame, 0, Math.max(10, Math.min(18, Math.floor(sceneFrames * 0.2))), "inOut");
+  const activeFaceX = prevScene ? interpolate(panT, [0, 1], [prevAnchor.x, currAnchor.x]) : currAnchor.x;
+  const activeFaceY = prevScene ? interpolate(panT, [0, 1], [prevAnchor.y, currAnchor.y]) : currAnchor.y;
+
   const objPos = computeObjectPosition(
-    vWidth,
-    vHeight,
-    sourceWidth,
-    sourceHeight,
-    faceAnchor?.x ?? 50,
-    faceAnchor?.y ?? 46,
-    targetFaceY
+    vWidth, vHeight, sourceWidth, sourceHeight,
+    activeFaceX ?? 50, activeFaceY ?? 42, targetFaceY
   );
 
+  // Zero blank-gap stage envelope across consecutive visual scenes
   const isVisualScene = currLayout !== "full";
   const hasNext = sceneIdx < normalizedScenes.length - 1;
   const nextIsVisual = hasNext && getLayout(normalizedScenes[sceneIdx + 1]) !== "full";
@@ -261,23 +245,17 @@ export const ReelVideo: React.FC<ReelProps> = ({
     : 1;
   const stageOpacity = isVisualScene ? Math.max(0, Math.min(1, stageIn * stageOut)) : 0;
 
-  // Generous balanced graphic stage bounds for each layout
-  const stageTop =
-    currLayout === "split" ? 72 : currLayout === "full_graphic" ? 130 : 455;
-  const stageBottom =
-    currLayout === "split" ? 950 : currLayout === "full_graphic" ? 360 : 370;
+  const stageTop = currLayout === "split" ? 72 : currLayout === "full_graphic" ? 130 : 455;
+  const stageBottom = currLayout === "split" ? 950 : currLayout === "full_graphic" ? 360 : 370;
 
-  // Ambient moving background shapes
   const driftX = Math.sin(frame / 42) * 26;
   const driftY = Math.cos(frame / 50) * 20;
 
-  // Smart Captions
+  // Memoized Smart Captions
   const chunks = useMemo(() => (showCaptions ? buildCaptionChunks(words) : []), [showCaptions, words]);
   let currentChunk: WordItem[] = [];
-  if (chunks.length > 0) {
-    const exact = chunks.find(
-      (c) => currentSec >= c[0].start - 0.05 && currentSec <= c[c.length - 1].end + 0.18
-    );
+  if (showCaptions && chunks.length > 0) {
+    const exact = chunks.find((c) => currentSec >= c[0].start - 0.05 && currentSec <= c[c.length - 1].end + 0.18);
     if (exact) {
       currentChunk = exact;
     } else {
@@ -287,7 +265,7 @@ export const ReelVideo: React.FC<ReelProps> = ({
       }
     }
   }
-  const keywordSet = new Set(keywords.map((k) => k.toLowerCase()));
+  const keywordSet = useMemo(() => new Set(keywords.map((k) => k.toLowerCase())), [keywords]);
   const captionOverBg = currLayout !== "full" && bgOpacity > 0.55;
   const captionBottom = currLayout === "split" ? 115 : 195;
 
@@ -307,34 +285,31 @@ export const ReelVideo: React.FC<ReelProps> = ({
           font-style: normal;
         }
       `}</style>
-      {bgmFile ? <Audio src={staticFile(bgmFile)} volume={0.07} loop /> : null}
+
+      {bgmFile ? (
+        <Audio
+          src={staticFile(bgmFile)}
+          volume={(f) => computeBgmVolume(f / fps, words)}
+          loop
+        />
+      ) : null}
       {sfxFile ? <Audio src={staticFile(sfxFile)} volume={0.75} /> : null}
 
-      {/* Bespoke Studio Background with Ambient Geometric Orbs & Grid */}
+      {/* Studio Background */}
       <AbsoluteFill style={{ opacity: bgOpacity, background: palette.bg }}>
         <div
           style={{
-            position: "absolute",
-            top: 160 + driftY,
-            left: -130 + driftX,
-            width: 480,
-            height: 480,
-            borderRadius: "50%",
-            background: palette.accentSoft,
-            filter: "blur(72px)",
+            position: "absolute", top: 160 + driftY, left: -130 + driftX,
+            width: 480, height: 480, borderRadius: "50%",
+            background: palette.accentSoft, filter: "blur(72px)",
             opacity: palette.isDark ? 0.65 : 0.75,
           }}
         />
         <div
           style={{
-            position: "absolute",
-            bottom: 240 - driftY,
-            right: -120 - driftX,
-            width: 420,
-            height: 420,
-            borderRadius: "50%",
-            background: palette.accent2,
-            filter: "blur(95px)",
+            position: "absolute", bottom: 240 - driftY, right: -120 - driftX,
+            width: 420, height: 420, borderRadius: "50%",
+            background: palette.accent2, filter: "blur(95px)",
             opacity: palette.isDark ? 0.2 : 0.14,
           }}
         />
@@ -348,34 +323,46 @@ export const ReelVideo: React.FC<ReelProps> = ({
         />
       </AbsoluteFill>
 
-      {/* Main Presenter Video with Face-Centered Framing */}
+      {/* Subtle Brand Handle Watermark (when brand.json sets handle) */}
+      {brandHandle ? (
+        <div
+          dir="ltr"
+          style={{
+            position: "absolute",
+            top: 28,
+            left: 52,
+            zIndex: 35,
+            fontFamily: LATIN_FONT,
+            fontSize: 22,
+            fontWeight: 800,
+            letterSpacing: "0.02em",
+            color: palette.text,
+            background: "rgba(7, 11, 20, 0.52)",
+            border: `1px solid ${palette.cardBorder}`,
+            padding: "6px 16px",
+            borderRadius: 999,
+            opacity: 0.78,
+          }}
+        >
+          {brandHandle}
+        </div>
+      ) : null}
+
+      {/* Main Presenter Video with Dynamic Per-Scene Face Framing */}
       <div
         style={{
           position: "absolute",
-          top: vTop,
-          right: vRight,
-          width: vWidth,
-          height: vHeight,
-          borderRadius: vRadius,
-          overflow: "hidden",
-          opacity: vOpacity,
-          border:
-            vBorder > 0.5
-              ? `${vBorder}px solid ${palette.isDark ? "rgba(255,255,255,0.22)" : "#ffffff"}`
-              : "none",
-          boxShadow:
-            bgOpacity > 0.05
-              ? `0 24px 60px rgba(0, 0, 0, ${palette.isDark ? 0.5 : 0.16 * bgOpacity})`
-              : "none",
+          top: vTop, right: vRight, width: vWidth, height: vHeight,
+          borderRadius: vRadius, overflow: "hidden", opacity: vOpacity,
+          border: vBorder > 0.5 ? `${vBorder}px solid ${palette.isDark ? "rgba(255,255,255,0.22)" : "#ffffff"}` : "none",
+          boxShadow: bgOpacity > 0.05 ? `0 24px 60px rgba(0, 0, 0, ${palette.isDark ? 0.5 : 0.16 * bgOpacity})` : "none",
           zIndex: 20,
         }}
       >
         <OffthreadVideo
           src={staticFile(videoFile)}
           style={{
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
+            width: "100%", height: "100%", objectFit: "cover",
             objectPosition: objPos,
             transform: `scale(${finalVideoScale})`,
             transformOrigin: `50% ${targetFaceY}%`,
@@ -383,20 +370,14 @@ export const ReelVideo: React.FC<ReelProps> = ({
         />
       </div>
 
-      {/* Bespoke AI-Generated Motion Graphics Stage */}
+      {/* Deterministic Studio Motion Graphics Stage */}
       {isVisualScene && stageOpacity > 0.01 && (
         <div
           style={{
             position: "absolute",
-            top: stageTop,
-            bottom: stageBottom,
-            left: 56,
-            right: 56,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            opacity: stageOpacity,
-            zIndex: 15,
+            top: stageTop, bottom: stageBottom, left: 56, right: 56,
+            display: "flex", alignItems: "center", justifyContent: "center",
+            opacity: stageOpacity, zIndex: 15,
           }}
         >
           <GeneratedScene
@@ -409,35 +390,22 @@ export const ReelVideo: React.FC<ReelProps> = ({
         </div>
       )}
 
-      {/* Adaptive Bilingual Captions */}
+      {/* Upgraded Word-by-Word Pill Captions (opt-in via --show-captions) */}
       {showCaptions && currentChunk.length > 0 && (
         <div
           dir="rtl"
           style={{
             position: "absolute",
-            bottom: captionBottom,
-            left: 64,
-            right: 64,
-            display: "flex",
-            flexWrap: "wrap",
-            justifyContent: "center",
-            alignItems: "baseline",
-            columnGap: 14,
-            rowGap: 8,
-            zIndex: 30,
+            bottom: captionBottom, left: 56, right: 56,
+            display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center",
+            columnGap: 12, rowGap: 10, zIndex: 30,
           }}
         >
           {currentChunk.map((w, i) => {
             const isNow = currentSec >= w.start && currentSec <= w.end;
             const isKw = keywordSet.has(w.word.toLowerCase());
             const latin = isLatinToken(w.word);
-
             const baseColor = captionOverBg ? palette.text : "#ffffff";
-            const activeColor = captionOverBg
-              ? palette.accent
-              : palette.isDark
-                ? palette.accent
-                : "#f4c259";
 
             return (
               <span
@@ -446,14 +414,15 @@ export const ReelVideo: React.FC<ReelProps> = ({
                 style={{
                   unicodeBidi: "isolate",
                   fontFamily: latin ? LATIN_FONT : ARABIC_FONT,
-                  fontSize: latin ? 44 : 50,
-                  fontWeight: latin ? 800 : 900,
-                  lineHeight: 1.4,
-                  WebkitTextStroke: captionOverBg ? "0px transparent" : "3px #090d16",
-                  paintOrder: "stroke fill",
-                  textShadow: captionOverBg ? "none" : "0 6px 20px rgba(0, 0, 0, 0.45)",
-                  color: isNow || isKw ? activeColor : baseColor,
-                  transform: isNow ? "scale(1.07)" : "scale(1)",
+                  fontSize: latin ? 42 : 46,
+                  fontWeight: 900,
+                  lineHeight: 1.35,
+                  padding: isNow ? "4px 16px" : "4px 6px",
+                  borderRadius: 16,
+                  background: isNow ? palette.accent : captionOverBg ? "transparent" : "rgba(7, 11, 20, 0.55)",
+                  color: isNow ? "#070b14" : isKw ? palette.accent : baseColor,
+                  textShadow: isNow || captionOverBg ? "none" : "0 4px 14px rgba(0, 0, 0, 0.55)",
+                  transform: isNow ? "scale(1.06)" : "scale(1)",
                 }}
               >
                 {w.word}

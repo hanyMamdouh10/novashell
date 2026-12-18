@@ -1,26 +1,26 @@
-# Virtual environments & Python caches
-.venv/
-venv/
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
+.venv/
+venv/
 *.egg-info/
 
-# Build & package artifacts (publish .deb via GitHub Releases)
-*.deb
-*.rpm
-deb_build/
-build/
-dist/
-
-# Secrets, local config & runtime databases
+# Secrets & local runtime state
 .env
-config.env
 *.db
-*.sqlite*
+service_account.json
+credentials.json
+token.json
+gsheets_url.txt
+*.bak
 
-# OS & editor files
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
+# Video Studio runtime artifacts
+video_studio/node_modules/
+video_studio/.venv/
+video_studio/cache/
+video_studio/props.json
+video_studio/brand.json
+video_studio/public/*.mp4
+video_studio/public/*.mov
+video_studio/public/*.wav
+video_studio/public/*.mp3
