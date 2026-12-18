@@ -909,20 +909,38 @@ def _find_phrase_time(phrase: str, all_words: list[dict[str, Any]], approx_start
 
 
 def _snap_events_to_words(scenes: list[SceneModel], all_words: list[dict[str, Any]], duration: float) -> int:
-    """Locks each graphic event's start to the exact spoken trigger_phrase timestamp."""
+    """Locks each graphic event (shifting both start & end into clean A-roll) to the exact spoken cue."""
     snapped = 0
     for i in range(1, len(scenes)):
         sc = scenes[i]
         if sc.layout == "full":
             continue
-        query = sc.trigger_phrase or sc.title
-        hit = _find_phrase_time(query, all_words, sc.start, window=3.2)
+        query = sc.title if sc.layout == "stamp" else (sc.trigger_phrase or sc.title)
+        hit = _find_phrase_time(query, all_words, sc.start, window=6.0)
+        if hit is None and sc.trigger_phrase and query != sc.trigger_phrase:
+            hit = _find_phrase_time(sc.trigger_phrase, all_words, sc.start, window=6.0)
         if hit is None:
             continue
         prev = scenes[i - 1]
-        min_start = prev.start + (1.2 if prev.layout == "stamp" else 1.8)
+        nxt = scenes[i + 1] if i + 1 < len(scenes) else None
+        dur_s = max(1.4, sc.end - sc.start)
+        min_start = prev.start + (1.2 if prev.layout == "stamp" else 1.5)
+        target = round(max(min_start, hit - 0.06), 2)
+
+        # If stamp/lower_third needs to slide later into adjacent clean 'full' room, shift both start & end
+        if sc.layout in ("stamp", "lower_third", "callout") and nxt and nxt.layout == "full":
+            max_end = nxt.end - 0.8
+            new_end = round(min(max_end, target + dur_s), 2)
+            if new_end - target >= 1.2 and abs(target - sc.start) >= 0.12:
+                prev.end = target
+                sc.start = target
+                sc.end = new_end
+                nxt.start = new_end
+                snapped += 1
+                continue
+
         max_start = sc.end - (1.3 if sc.layout == "stamp" else 2.2)
-        target = round(max(min_start, min(max_start, hit - 0.08)), 2)
+        target = round(max(min_start, min(max_start, target)), 2)
         if abs(target - sc.start) >= 0.12 and target < sc.end - 1.0:
             prev.end = target
             sc.start = target
@@ -1519,7 +1537,7 @@ def _auto_clip_video(video: Path, hw: HardwareProfile, language: str, resolved_m
     m = re.search(r"\{.*\}", raw, flags=re.S)
     out = []
     for i, c in enumerate(((json.loads(m.group(0)).get("clips") if m else []) or [])[:max(1, count)], start=1):
-        s, e = max(0.0, float(c.get("start", 0.0)) - 0.12), min(dur, float(c.get("end", min(dur, max_sec))) + 0.18)
+        s, e = max(0.0, float(c.get("start", 0.0)) - 0.12), min(dur, float(c.get("end", min(dur, max_sec))) + 0.05)
         if e - s < 10.0:
             continue
         cp = video.with_name(f"{video.stem}_clip{i}.mp4")
