@@ -350,11 +350,31 @@ def _load_brand_config() -> dict[str, Any]:
 # Text & Gemini API Helpers
 # ---------------------------------------------------------------------------
 def _clean_mixed_phrase(text: str) -> str:
-    text = re.sub(r"\bالـ\s*([A-Za-z0-9])", r"\1", str(text or ""))
+    text = re.sub(r"\bوالـ?\s*([A-Za-z0-9])", r"و \1", str(text or ""))
+    text = re.sub(r"\bبالـ?\s*([A-Za-z0-9])", r"بـ \1", text)
+    text = re.sub(r"\bفالـ?\s*([A-Za-z0-9])", r"فـ \1", text)
+    text = re.sub(r"\bكالـ?\s*([A-Za-z0-9])", r"كـ \1", text)
+    text = re.sub(r"\bالـ\s*([A-Za-z0-9])", r"\1", text)
     text = re.sub(r"\bال([A-Za-z])", r"\1", text)
     text = re.sub(r"\bللـ?\s*([A-Za-z])", r"لـ \1", text)
     text = re.sub(r"\b([A-Za-z]+)\b", lambda m: _TECH_CASE.get(m.group(1).lower(), m.group(1)), text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _safe_json_loads(raw: str) -> dict[str, Any]:
+    s = re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip(), flags=re.I)
+    m = re.search(r"\{.*\}", s, flags=re.S)
+    if not m:
+        return {}
+    blob = m.group(0)
+    for cand in (blob, re.sub(r",\s*([}\]])", r"\1", blob)):
+        try:
+            obj = json.loads(cand)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    return {}
 
 
 def _tokenize_match(text: str) -> set[str]:
@@ -798,9 +818,9 @@ def _proofread_words(words: list[dict[str, Any]], duration: float, video_path: P
 # ---------------------------------------------------------------------------
 def _heuristic_blueprint(transcript: str, aspect: str, density: str, director_style: str, spatial_map: dict[str, Any]) -> EditorialBlueprint:
     low = transcript.lower()
-    if any(k in low for k in ("docker ", "kubectl", "terraform", "ssh ", "systemctl", "npm ", "git ")):
+    if any(k in low for k in ("docker", "kubectl", "terraform", "ssh ", "systemctl", "npm ", "git ", "container", "microservices", "kubernetes", "virtualization", "aws", "cloud")):
         arch, dstyle, enter, amb = "technical_tutorial", "fireship", "slide", "grid"
-    elif any(k in low for k in ("الفرق بين", "مقابل", " vs ", "عكس", "غلط إنك")):
+    elif any(k in low for k in ("الفرق بين", "فرق ما بين", "مقابل", " vs ", "عكس", "غلط إنك", "virtual machine")):
         arch, dstyle, enter, amb = "myth_vs_fact", "ali_abdaal", "scale", "dots"
     elif any(k in low for k in ("مراحل", "خطوات", "أول حاجة", "تاني حاجة")):
         arch, dstyle, enter, amb = "framework_roadmap", "omar_maher", "slide", "mesh"
@@ -846,9 +866,15 @@ def _analyze_editorial_blueprint(
   "rationale": "جملة قصيرة توضح خطة المونتاج البشري لهذا الفيديو"
 }}"""
     try:
-        raw, model_used = _llm_text_call(prompt, temperature=0.3, json_mode=True)
-        m = re.search(r"\{.*\}", raw, flags=re.S)
-        d = json.loads(m.group(0)) if m else {}
+        d: dict[str, Any] = {}
+        model_used = "gemini-2.5-flash"
+        for bp_try in range(2):
+            raw, model_used = _llm_text_call(prompt, temperature=0.25 if bp_try == 0 else 0.05, json_mode=True)
+            d = _safe_json_loads(raw)
+            if d:
+                break
+        if not d:
+            raise ValueError("Invalid blueprint JSON")
         arch = str(d.get("archetype", "story_commentary"))
         if arch not in _ARCHETYPE_BUDGET:
             arch = "story_commentary"
@@ -1141,6 +1167,20 @@ def _enforce_v7_intelligence(
     if snapped:
         _log(f"Word-Locked Timing snapped {snapped} graphic event(s) to exact spoken cues.")
 
+    # 6) Enforce readable minimum duration for stamps (>=1.5s) and lower_thirds (>=2.2s)
+    for i, sc in enumerate(scenes):
+        min_d = 1.55 if sc.layout == "stamp" else (2.2 if sc.layout in ("lower_third", "callout") else 0.0)
+        if min_d <= 0 or (sc.end - sc.start) >= min_d:
+            continue
+        need = min_d - (sc.end - sc.start)
+        nxt = scenes[i + 1] if i + 1 < len(scenes) else None
+        if nxt and nxt.layout == "full" and (nxt.end - nxt.start) > need + 0.7:
+            sc.end = round(sc.end + need, 2)
+            nxt.start = sc.end
+        elif i > 0 and scenes[i - 1].layout == "full" and (scenes[i - 1].end - scenes[i - 1].start) > need + 0.7:
+            sc.start = round(sc.start - need, 2)
+            scenes[i - 1].end = sc.start
+
     # Re-index & re-slice words
     for i, sc in enumerate(scenes):
         sc.id = f"s{i + 1}"
@@ -1229,7 +1269,9 @@ def _direct_bespoke_plan(
      - `compare`: مقارنة تقنية حقيقية (عنصران).
      - `code_terminal` / `architecture_flow` / `stat_hero` / `steps_flow` / `concept_grid`.{assets_prompt}
 3. **قفل التوقيت بالكلمة (`trigger_phrase`):** اكتب في كل مشهد غير `full` الكلمة أو الكلمتين الحرفيتين من النص (`trigger_phrase`) اللي المفروض العنصر يضرب عندهم!
-4. **ممنوع نسخ جمل منطوقة في `footer_note`** (اتركها `""` أو 2–4 كلمات فقط)، وممنوع لصق "ال" أو "لل" قبل الإنجليزي.
+4. **ممنوع نسخ جمل منطوقة في `footer_note`** (اتركها `""` أو 2–4 كلمات فقط)، وممنوع لصق "ال/لل/وال/بال" قبل الإنجليزي.
+5. **ممنوع الاختراع (Zero Hallucination):** كل كارت أو مرحلة أو `stamp` يجب أن يكون من المصطلحات التي نطقها المتحدث فعلاً (ممنوع إضافة كلمة مثل Monolith إذا لم تُذكر في الكلام!).
+6. **لغة عربية طبيعية + تجاهل حشو اليوتيوب:** اجعل `subtitle` والشروحات بالعربية الواضحة (والإنجليزية فقط للمصطلحات التقنية المنطوقة بالإنجليزية). ممنوع كتابة عبارات إنجليزية مثل "Watch Video" أو "Check Description" — وأي جملة عابرة مثل "هسيبلكم اللينك في الوصف / اشترك في القناة" اجعلها `layout: "full"` نظيف بدون أي جرافيك!
 
 أخرج JSON Object واحد فقط:
 {{
@@ -1521,7 +1563,7 @@ def _print_plan_preview(heard: str, plan: DirectorPlan, aspect: str, duration: f
     print("=" * 78 + "\n", flush=True)
 
 
-def _auto_clip_video(video: Path, hw: HardwareProfile, language: str, resolved_model: str, count: int = 1, min_sec: int = 25, max_sec: int = 58) -> list[Path]:
+def _auto_clip_video(video: Path, hw: HardwareProfile, language: str, resolved_model: str, count: int = 1, min_sec: int = 35, max_sec: int = 58) -> list[Path]:
     dur = float(_probe_video_meta(video, hw.ffprobe_bin)["duration"])
     if dur <= max_sec + 5:
         return [video]
@@ -1533,7 +1575,7 @@ def _auto_clip_video(video: Path, hw: HardwareProfile, language: str, resolved_m
     if not words:
         return [video]
     timed = " ".join(f"[{w['start']}s]{w['word']}" for w in words)
-    raw, _ = _llm_text_call(f"اختر أفضل {count} مقطع مستقل ({min_sec}-{max_sec}s) يبدأ وينتهي بجمل مكتملة:\n{timed[:14000]}\nأخرج JSON فقط: {{\"clips\": [{{\"start\": 15.0, \"end\": 54.5, \"reason\": \"...\"}}]}}", temperature=0.15, json_mode=True)
+    raw, _ = _llm_text_call(f"اختر أفضل {count} مقطع تعليمي مكتمل ({min_sec}-{max_sec}s) يبدأ بسؤال/فكرة وينتهي بشرحها وإجابتها فعلياً (تجنّب قص المقدمة فقط أو التوقف قبل بدء الشرح، وتجنّب جمل الروابط في الوصف):\n{timed[:14000]}\nأخرج JSON فقط: {{\"clips\": [{{\"start\": 15.0, \"end\": 54.5, \"reason\": \"...\"}}]}}", temperature=0.15, json_mode=True)
     m = re.search(r"\{.*\}", raw, flags=re.S)
     out = []
     for i, c in enumerate(((json.loads(m.group(0)).get("clips") if m else []) or [])[:max(1, count)], start=1):
@@ -1633,7 +1675,7 @@ def render_reel(
     proc_sig = _short_hash(f"t={trim_silence}|e={enhance_audio}|fps={fps}")
     staged_assets = _stage_assets(assets)
     brand_sig = _short_hash(json.dumps(brand_cfg, sort_keys=True)) if brand_cfg else "nobrand"
-    style_sig = _short_hash(f"v7.0|{resolved_aspect}|{ambient_style}|{density}|{director_style}|{brand_sig}|{','.join(staged_assets)}|{style_note.strip()}")
+    style_sig = _short_hash(f"v7.1|{resolved_aspect}|{ambient_style}|{density}|{director_style}|{brand_sig}|{','.join(staged_assets)}|{style_note.strip()}")
 
     cache_dir = CACHE_ROOT / f"{vid_hash}_{proc_sig}"; cache_dir.mkdir(parents=True, exist_ok=True)
     asr_dir = CACHE_ROOT / f"{vid_hash}_asr_t{int(trim_silence)}"; asr_dir.mkdir(parents=True, exist_ok=True)
